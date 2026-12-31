@@ -26,7 +26,6 @@ import com.shovon05.pingport.network.TcpSyncServer;
 import com.shovon05.pingport.notifications.NotificationForwardSettings;
 import com.shovon05.pingport.notifications.ReplyActionSelector;
 import com.shovon05.pingport.notifications.ReplyGuard;
-import com.shovon05.pingport.notifications.SentNotificationLog;
 import com.shovon05.pingport.protocol.FrameCodec;
 import com.shovon05.pingport.protocol.ProtocolException;
 import com.shovon05.pingport.protocol.ProtocolKeys;
@@ -277,16 +276,12 @@ public class PingPortListenerService extends NotificationListenerService {
         String avatarBase64 = extractAvatarBase64(notification);
         String pictureBase64 = extractPictureBase64(extras);
 
-        sendNotificationMessageAsync(
-                () -> {
-                    long counter = store.allocateAndPersistNextOutgoingCounter();
-                    return buildBoundedPostedMessage(
-                            counter, notificationId, appName, safeTitle, safeText, hasReplyAction,
-                            postedAtMs, iconBase64, avatarBase64, pictureBase64, buttons, smartReplies, liveInfo);
-                },
-                appName,
-                safeTitle,
-                "Sent");
+        sendNotificationMessageAsync(() -> {
+            long counter = store.allocateAndPersistNextOutgoingCounter();
+            return buildBoundedPostedMessage(
+                    counter, notificationId, appName, safeTitle, safeText, hasReplyAction,
+                    postedAtMs, iconBase64, avatarBase64, pictureBase64, buttons, smartReplies, liveInfo);
+        });
     }
 
     @Override
@@ -308,14 +303,10 @@ public class PingPortListenerService extends NotificationListenerService {
             return;
         }
         long removedAtMs = System.currentTimeMillis();
-        sendNotificationMessageAsync(
-                () -> {
-                    long counter = store.allocateAndPersistNextOutgoingCounter();
-                    return ProtocolMessage.notificationRemoved(counter, notificationId, removedAtMs);
-                },
-                null,
-                null,
-                null);
+        sendNotificationMessageAsync(() -> {
+            long counter = store.allocateAndPersistNextOutgoingCounter();
+            return ProtocolMessage.notificationRemoved(counter, notificationId, removedAtMs);
+        });
         publishActiveSnapshotAsync();
     }
 
@@ -336,7 +327,11 @@ public class PingPortListenerService extends NotificationListenerService {
         if (notification == null) {
             return false;
         }
-        if (!isTest && !forwardSettings.isTypeAllowed(packageName, classifyNotificationType(notification))) {
+        String notificationType = classifyNotificationType(notification);
+        if (!isTest) {
+            forwardSettings.recordSeenType(packageName, notificationType);
+        }
+        if (!isTest && !forwardSettings.isTypeAllowed(packageName, notificationType)) {
             return false;
         }
         if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
@@ -460,9 +455,11 @@ public class PingPortListenerService extends NotificationListenerService {
             actionTargets.remove(notificationId);
             return null;
         }
-        List<ProtocolMessage.NotificationActionInfo> infoList = new ArrayList<>();
+        // Prioritize WhatsApp-style "Mark as read" and "Mute" actions ahead of obscure extras.
+        List<ProtocolMessage.NotificationActionInfo> prioritized = new ArrayList<>();
+        List<ProtocolMessage.NotificationActionInfo> others = new ArrayList<>();
         Map<Integer, PendingIntent> intentMap = new ConcurrentHashMap<>();
-        for (int i = 0; i < actions.length && infoList.size() < ProtocolMessage.MAX_ACTIONS; i++) {
+        for (int i = 0; i < actions.length; i++) {
             Notification.Action action = actions[i];
             if (action == null || action.actionIntent == null) {
                 continue;
@@ -474,8 +471,24 @@ public class PingPortListenerService extends NotificationListenerService {
             if (label.isEmpty()) {
                 continue;
             }
-            infoList.add(new ProtocolMessage.NotificationActionInfo(i, truncate(label, 40)));
+            String lower = label.toLowerCase();
+            ProtocolMessage.NotificationActionInfo info =
+                    new ProtocolMessage.NotificationActionInfo(i, truncate(label, 40));
             intentMap.put(i, action.actionIntent);
+            if (lower.contains("read") || lower.contains("mute") || lower.contains("silence")) {
+                prioritized.add(info);
+            } else {
+                others.add(info);
+            }
+        }
+        List<ProtocolMessage.NotificationActionInfo> infoList = new ArrayList<>();
+        for (ProtocolMessage.NotificationActionInfo item : prioritized) {
+            if (infoList.size() >= ProtocolMessage.MAX_ACTIONS) break;
+            infoList.add(item);
+        }
+        for (ProtocolMessage.NotificationActionInfo item : others) {
+            if (infoList.size() >= ProtocolMessage.MAX_ACTIONS) break;
+            infoList.add(item);
         }
         if (infoList.isEmpty()) {
             actionTargets.remove(notificationId);
@@ -930,49 +943,28 @@ public class PingPortListenerService extends NotificationListenerService {
         ProtocolMessage create() throws Exception;
     }
 
-    private void sendNotificationMessageAsync(
-            MessageSupplier messageSupplier,
-            String logAppName,
-            String logTitle,
-            String successStatus) {
+    private void sendNotificationMessageAsync(MessageSupplier messageSupplier) {
         if (senderExecutor == null || senderExecutor.isShutdown()) {
             return;
         }
         senderExecutor.execute(() -> {
             try {
-                if (store.isPaused() || !store.isNotificationsEnabled()) {
+                if (store.isPaused() || !store.isNotificationsEnabled() || !store.isPaired()) {
                     return;
                 }
-                if (!store.isPaired()) {
-                    return;
-                }
-                if (exchangeAndVerify(messageSupplier) == null) {
-                    if (logAppName != null) {
-                        SentNotificationLog.record(logAppName, logTitle, "Unreachable");
-                    }
-                    return;
-                }
-                if (logAppName != null) {
-                    SentNotificationLog.record(logAppName, logTitle, successStatus);
-                }
+                exchangeAndVerify(messageSupplier);
             } catch (Exception ignored) {
-                if (logAppName != null) {
-                    SentNotificationLog.record(logAppName, logTitle, "Failed");
-                }
+                // Best-effort notification relay; next event reconciles state.
             }
         });
     }
 
     private void sendDeviceInfoAsync() {
         String myName = store.getDeviceName();
-        sendNotificationMessageAsync(
-                () -> {
-                    long counter = store.allocateAndPersistNextOutgoingCounter();
-                    return ProtocolMessage.deviceInfo(counter, myName);
-                },
-                null,
-                null,
-                null);
+        sendNotificationMessageAsync(() -> {
+            long counter = store.allocateAndPersistNextOutgoingCounter();
+            return ProtocolMessage.deviceInfo(counter, myName);
+        });
     }
 
     private void sendCurrentStateAsync(String reason) {

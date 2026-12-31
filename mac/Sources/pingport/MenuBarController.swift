@@ -91,10 +91,10 @@ final class MenuBarController: NSObject {
             let s = min(rect.width, rect.height)
             let ox = (rect.width - s) * 0.5
             let oy = (rect.height - s) * 0.5
-            let p0 = NSPoint(x: ox + 0.19 * s, y: oy + 0.78 * s)
-            let p1 = NSPoint(x: ox + 0.54 * s, y: oy + 0.77 * s)
-            let p2 = NSPoint(x: ox + 0.46 * s, y: oy + 0.23 * s)
-            let p3 = NSPoint(x: ox + 0.81 * s, y: oy + 0.22 * s)
+            let p0 = NSPoint(x: ox + 0.24 * s, y: oy + 0.72 * s)
+            let p1 = NSPoint(x: ox + 0.54 * s, y: oy + 0.71 * s)
+            let p2 = NSPoint(x: ox + 0.46 * s, y: oy + 0.29 * s)
+            let p3 = NSPoint(x: ox + 0.76 * s, y: oy + 0.28 * s)
 
             NSColor.black.setStroke()
             NSColor.black.setFill()
@@ -102,11 +102,11 @@ final class MenuBarController: NSObject {
             let curve = NSBezierPath()
             curve.move(to: p0)
             curve.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
-            curve.lineWidth = max(1.6, 0.105 * s)
+            curve.lineWidth = max(1.6, 0.095 * s)
             curve.lineCapStyle = .round
             curve.stroke()
 
-            let leftRadius = 0.145 * s
+            let leftRadius = 0.165 * s
             let leftDot = NSBezierPath(ovalIn: NSRect(
                 x: p0.x - leftRadius,
                 y: p0.y - leftRadius,
@@ -115,7 +115,7 @@ final class MenuBarController: NSObject {
             ))
             leftDot.fill()
 
-            let rightRadius = 0.135 * s
+            let rightRadius = 0.165 * s
             let rightDot = NSBezierPath(ovalIn: NSRect(
                 x: p3.x - rightRadius,
                 y: p3.y - rightRadius,

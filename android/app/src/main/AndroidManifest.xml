@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Strictly limited to the three required permissions. -->
+    <!-- Strictly limited to required permissions (+ CAMERA only for in-app QR scanning). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Used only for the optional local "Send Test Notification" action. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Requested at runtime only when tapping Scan QR code from Mac. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- Package visibility for the Forwarded Apps picker (no QUERY_ALL_PACKAGES). -->
     <queries>
@@ -18,11 +21,21 @@
 
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+
+        <!-- Portrait in-app QR scanner activity (not exported, launched from Devices & Pairing). -->
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
         <!-- Exported only for SystemUI QS_TILE_PREFERENCES (long-press tile to open settings). -->
         <activity

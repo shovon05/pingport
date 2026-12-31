@@ -1,18 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Monochrome layer for Android 13+/14+ Material You themed icons -->
     <path
-        android:pathData="M36.5,69.5 C55,69 53,39 71.5,38.5"
+        android:pathData="M 37.80,63.54 C 53.64,62.88 48.36,39.12 64.20,38.46"
+        android:strokeWidth="3.83"
         android:strokeColor="#FF000000"
         android:strokeLineCap="round"
-        android:strokeWidth="4.4" />
+        android:strokeLineJoin="round" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M36.5,63.0 A6.5,6.5 0 1,1 36.49,63.0 Z" />
-    <path
-        android:fillColor="#FF000000"
-        android:pathData="M71.5,32.5 A6.0,6.0 0 1,1 71.49,32.5 Z" />
+        android:pathData="M 32.26,63.54 a 5.54,5.54 0 1,0 11.08,0 a 5.54,5.54 0 1,0 -11.08,0 Z M 58.66,38.46 a 5.54,5.54 0 1,0 11.08,0 a 5.54,5.54 0 1,0 -11.08,0 Z" />
 </vector>

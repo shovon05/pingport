@@ -331,12 +331,15 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         if hasCode {
             items.append(UNNotificationAction(identifier: copyCodeActionIdentifier, title: "Copy code", options: []))
         }
-        for (index, replyText) in smartReplies.enumerated() {
+        // Keep inline Reply and WhatsApp-style actions (Mark as read, Mute) right at the top.
+        if hasReply {
             items.append(
-                UNNotificationAction(
-                    identifier: "\(smartReplyActionPrefix)\(index)",
-                    title: String(replyText.prefix(30)),
-                    options: []
+                UNTextInputNotificationAction(
+                    identifier: replyActionIdentifier,
+                    title: "Reply",
+                    options: [],
+                    textInputButtonTitle: "Send",
+                    textInputPlaceholder: "Message"
                 )
             )
         }
@@ -349,14 +352,12 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
                 )
             )
         }
-        if hasReply {
+        for (index, replyText) in smartReplies.enumerated() {
             items.append(
-                UNTextInputNotificationAction(
-                    identifier: replyActionIdentifier,
-                    title: "Reply",
-                    options: [],
-                    textInputButtonTitle: "Send",
-                    textInputPlaceholder: "Message"
+                UNNotificationAction(
+                    identifier: "\(smartReplyActionPrefix)\(index)",
+                    title: String(replyText.prefix(30)),
+                    options: []
                 )
             )
         }

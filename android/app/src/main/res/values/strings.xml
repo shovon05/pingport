@@ -11,10 +11,7 @@
     <string name="button_save">Save</string>
     <string name="section_permissions">Permissions &amp; Battery</string>
     <string name="section_pairing">Devices &amp; Pairing</string>
-    <string name="section_sent_log">Notification Log</string>
-    <string name="section_sent_log_hint">In-memory only · titles only · cleared on restart</string>
-    <string name="sent_log_empty">No notifications relayed yet this session.</string>
-    <string name="button_clear_log">Clear</string>
+    <string name="button_cancel">Cancel</string>
     <string name="button_grant_listener">Notification access</string>
     <string name="button_grant_dnd">Do Not Disturb access</string>
     <string name="button_grant_post_notif">Allow test notifications</string>
@@ -34,6 +31,6 @@
     <string name="hint_search_apps">Search apps</string>
     <string name="pairing_waiting">Waiting for Mac</string>
     <string name="pairing_waiting_hint">Pairing saved — waiting for first sync with Mac</string>
-    <string name="version_label">PingPort 1.3.0 (arm64-v8a)</string>
+    <string name="version_label">PingPort 1.4.0 (arm64-v8a)</string>
     <string name="github_url">https://github.com/shovon05/pingport</string>
 </resources>

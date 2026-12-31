@@ -133,14 +133,31 @@ public class NotificationSupportTest {
     }
 
     @Test
-    public void sentNotificationLogCapsEntriesAndClampsTitle() {
-        SentNotificationLog.clear();
-        for (int i = 0; i < SentNotificationLog.MAX_ENTRIES + 5; i++) {
-            SentNotificationLog.record("ChatApp", "Title " + i + "\nline2", "Sent");
-        }
-        assertEquals(SentNotificationLog.MAX_ENTRIES, SentNotificationLog.snapshot().size());
-        assertFalse(SentNotificationLog.snapshot().get(0).title.contains("\n"));
-        SentNotificationLog.clear();
-        assertTrue(SentNotificationLog.snapshot().isEmpty());
+    public void suggestTypesFiltersIrrelevantOptionsForMediaAndWeatherApps() {
+        java.util.List<String> weather = NotificationForwardSettings.suggestTypesForApp(
+                "com.xiaomi.weather", "Weather", false,
+                java.util.Collections.emptySet(), java.util.Collections.emptySet());
+        assertFalse(weather.contains(NotificationForwardSettings.TYPE_MESSAGES));
+        assertFalse(weather.contains(NotificationForwardSettings.TYPE_CALLS));
+        assertTrue(weather.contains(NotificationForwardSettings.TYPE_ALERTS));
+        assertTrue(weather.contains(NotificationForwardSettings.TYPE_LIVE));
+
+        java.util.List<String> youtube = NotificationForwardSettings.suggestTypesForApp(
+                "com.google.android.youtube", "YouTube", false,
+                java.util.Collections.emptySet(), java.util.Collections.emptySet());
+        assertFalse(youtube.contains(NotificationForwardSettings.TYPE_CALLS));
+        assertFalse(youtube.contains(NotificationForwardSettings.TYPE_MESSAGES));
+
+        java.util.List<String> whatsapp = NotificationForwardSettings.suggestTypesForApp(
+                "com.whatsapp", "WhatsApp", true,
+                java.util.Collections.emptySet(), java.util.Collections.emptySet());
+        assertTrue(whatsapp.contains(NotificationForwardSettings.TYPE_MESSAGES));
+        assertTrue(whatsapp.contains(NotificationForwardSettings.TYPE_CALLS));
+
+        java.util.Set<String> seenCalls = java.util.Collections.singleton(NotificationForwardSettings.TYPE_CALLS);
+        java.util.List<String> customApp = NotificationForwardSettings.suggestTypesForApp(
+                "com.example.custom", "Custom", false,
+                seenCalls, java.util.Collections.emptySet());
+        assertTrue(customApp.contains(NotificationForwardSettings.TYPE_CALLS));
     }
 }

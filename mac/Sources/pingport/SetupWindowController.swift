@@ -183,10 +183,10 @@ private struct SetupWindowView: View {
     private var headerSection: some View {
         HStack(spacing: 12) {
             Image(nsImage: NSApplication.shared.applicationIconImage)
+                .interpolation(.high)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 48, height: 48)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("PingPort")

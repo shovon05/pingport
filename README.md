@@ -9,15 +9,15 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 
 ## Features
 
-- **Rich Android-to-macOS notification relay:** mirrors Android notifications as native macOS `UserNotifications` banners with app icons, conversation avatars, big pictures (bounded JPEG), live `progress` / `timer` / `call` status, up to 3 notification **Action Buttons**, and up to 3 **Smart Replies**.
+- **Rich Android-to-macOS notification relay:** mirrors Android notifications as native macOS `UserNotifications` banners with app icons, conversation avatars, big pictures (bounded JPEG), live `progress` / `timer` / `call` status, prioritized **Reply**, **Mark as read**, and **Mute** actions (up to 3 extra buttons + inline reply), and up to 3 **Smart Replies**.
 - **Inline reply & dismiss sync:** reply directly from macOS notification banners using Android `RemoteInput` (with bounded `attemptId` deduplication for both replies and actions), and dismiss notifications in sync.
 - **One-time login code (OTP) copy:** detects keyword-gated 4–8 digit login codes on-device (never auto-pasted) and offers a **Copy code** button that marks the pasteboard item as concealed (`org.nspasteboard.ConcealedType`).
-- **Per-app & per-type notification filter (no double notifications):** mute specific Android apps (such as Telegram or WhatsApp if already installed on your Mac) or choose exact categories (**Messages & chats**, **Calls**, **Alerts & other**, **Progress & timers**) under **Settings → Notifications → Forwarded apps**.
+- **Per-app & smart per-type notification filter (no double notifications):** mute specific Android apps or choose only the categories each app uses (**Alerts & other**, **Progress & timers**, plus **Messages & chats** / **Calls** for chat/calling apps or apps that emit them — with a **Show all 4 types** override) under **Settings → Notifications → Forwarded apps**.
 - **Incoming call handling (no answer on Mac):** incoming call notifications offer **Hang Up**, **Silence Ring**, and an informational **Pick up on phone** action (Mac never answers calls; protocol strictly rejects `"answer"`).
 - **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on) and a 5 s Mac echo settle window.
 - **Per-device feature toggles:** switch **Notification mirroring** and **Do Not Disturb sync** independently on Mac and Android, and toggle the Mac **menu bar icon** on or off inside the **Status** tab.
 - **Zero-Terminal Focus reporting on Mac:** Shortcuts automations simply open `pingport://dnd?state=on` and `pingport://dnd?state=off`, guided by copy-paste Shortcuts AI / Siri prompts and collapsed manual steps (optional CLI `pingport report on|off` remains available).
-- **Native Material You & macOS UIs:** streamlined 2-tab SwiftUI Mac app (**Status** with unified pairing & inline rename, **DND Setup**) with a crisp monochrome template menu bar glyph, and a wallpaper-adaptive Material 3 Android app (**Home**, **Devices & Pairing**, **Notifications** with **Forwarded apps** and dedicated **Notification log**, **Features**, **Permissions & Battery**, **About & Updates**).
+- **Native Material You & macOS UIs:** streamlined 2-tab SwiftUI Mac app (**Status** with unified pairing & inline rename, **DND Setup**) with a crisp monochrome template menu bar glyph, and a wallpaper-adaptive Material 3 Android app with smooth transitions, Android 14+ predictive back, subtle haptics, and zero Notification Log (**Home**, **Devices & Pairing**, **Notifications** with **Forwarded apps**, **Features**, **Permissions & Battery**, **About & Updates**).
 - **Event-driven GitHub Releases updater:** checks on window/Home open (max once per 6 h, zero polling timers) or manually. Mac downloads `PingPort-macOS-arm64.dmg` + `.sha256`, verifies SHA-256, replaces `PingPort.app`, and relaunches; Android opens the verified GitHub Release APK URL in the browser (no `REQUEST_INSTALL_PACKAGES` permission).
 - **Event-driven & lightweight:** zero polling, zero repeating timers, zero wake locks, zero held multicast locks.
 - **Local Wi-Fi only & E2E encrypted:** short-lived TCP connections with HKDF-SHA256 directional keys, AES-256-GCM frames with `[version, sender]` AAD, 65502-byte max frame size, persistent replay counters, and a 2-minute pairing window. No cloud, no accounts, no analytics, no Firebase.
@@ -61,7 +61,7 @@ curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/install.sh |
 2. Open **PingPort** and grant **Notification access** (on Android 14+/HyperOS this also enables Modes/DND access automatically).
 3. Under **Settings → Permissions & battery**, set Battery saver to **No restrictions** and enable **Autostart** on HyperOS/POCO devices so sync stays active with the screen off and after reboot.
 4. Optionally enable **Show in app drawer** (uses a disabled-by-default `activity-alias`).
-5. Under **Settings → Devices & pairing**, tap **Scan QR code from Mac** (Google code scanner; zero `CAMERA` permission) or paste the `pingport1:...` code.
+5. Under **Settings → Devices & pairing**, tap **Scan QR code from Mac** (lightweight in-app portrait QR scanner; `CAMERA` requested only when scanning) or paste the `pingport1:...` code.
 
 ## Muting Specific Apps or Notification Types (Avoid Double Notifications)
 
@@ -100,7 +100,7 @@ macOS protects two user-owned items from shell scripts, so remove them manually 
 
 ## Security & Privacy
 
-- Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_NOTIFICATION_POLICY`, and `POST_NOTIFICATIONS` (used only for the optional local **Send Test Notification** button). No `CAMERA` or `QUERY_ALL_PACKAGES` permission.
+- Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_NOTIFICATION_POLICY`, `POST_NOTIFICATIONS` (optional local test banner), and `CAMERA` (requested at runtime only when scanning the Mac's QR code inside the app). No `QUERY_ALL_PACKAGES` or `REQUEST_INSTALL_PACKAGES` permission.
 - `android:allowBackup="false"`, secrets stored in Android Keystore and macOS Keychain.
 - Unauthenticated, malformed, oversized (`>65502` bytes), wrong-version, wrong-sender, or replayed frames close silently with no state change.
 - No network data is ever executed by a shell.

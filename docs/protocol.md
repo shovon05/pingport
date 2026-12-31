@@ -130,6 +130,8 @@ actions are ignored on Android by bounded 128-entry `ReplyGuard` caches.
   after exit. Android needs no cooldown: its own change already equals the
   stored state, so the callback is not a change.
   Opposite reports are treated immediately as real user actions.
+- A Shortcut still running after **20 s** is stopped and counted as failed. The
+  Mac shows a warning and tries again on start, resume, wake, or network change.
 - When a peer receives a `"state"` message, it merges the state, applies any
   change locally, and replies with an `"ack"` frame carrying the receiver's
   **current** state (so the sender converges too).

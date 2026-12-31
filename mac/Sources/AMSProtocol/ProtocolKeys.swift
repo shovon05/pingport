@@ -25,6 +25,8 @@ public enum ProtocolConstants {
     public static let defaultPhonePort: UInt16 = 47821
     public static let bonjourServiceType = "_ams._tcp"
     public static let readTimeoutSeconds: Int = 3
+    /// One-shot retries after a failed send; a newer send replaces any that are left.
+    public static let sendRetryDelaysSeconds: [Int] = [2, 10, 30]
     public static let pairingWindowSeconds: TimeInterval = 120
     public static let pairingScheme = "ams1"
 }

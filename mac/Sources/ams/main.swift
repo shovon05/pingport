@@ -1,12 +1,16 @@
 import Foundation
 import AMSProtocol
 
+// A peer that disconnects early must not kill the process. SO_NOSIGPIPE is not enough:
+// setsockopt fails if the peer has already closed.
+signal(SIGPIPE, SIG_IGN)
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 let command = arguments.first ?? "status"
 
 func requireRunningAgentResponse(_ controlCommand: String) -> String {
     guard let response = UnixControlSocketClient.send(command: controlCommand) else {
-        fputs("ams agent is not running. Start it with: ams install\n", stderr)
+        fputs("ams agent is not running or not responding. Start it with: ams install\n", stderr)
         exit(1)
     }
     return response
@@ -80,7 +84,7 @@ case "report":
         try AgentPaths.ensurePrivateDirectories()
         try Data(arguments[1].utf8).write(to: AgentPaths.pendingReportUrl, options: [.atomic])
     } catch {
-        fputs("ams agent is not running and the report could not be saved\n", stderr)
+        fputs("ams agent is not responding and the report could not be saved\n", stderr)
         exit(1)
     }
     // The agent may have started between the failed send and the write.
@@ -88,7 +92,7 @@ case "report":
         try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
         print(response)
     } else {
-        print("ams agent is not running; report saved and will sync when it starts")
+        print("ams agent is not responding; report saved and will sync when it starts")
     }
 
 case "pause":

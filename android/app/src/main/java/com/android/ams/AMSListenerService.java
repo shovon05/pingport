@@ -17,8 +17,10 @@ import com.android.ams.storage.SyncPreferencesStore;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Core Android service: hosts the TCP listener, observes DND changes, and sends updates.
@@ -31,7 +33,9 @@ public class AMSListenerService extends NotificationListenerService {
     private NotificationManager notificationManager;
     private ConnectivityManager connectivityManager;
     private TcpSyncServer tcpServer;
-    private ExecutorService senderExecutor;
+    private ScheduledExecutorService senderExecutor;
+    /** Only touched on senderExecutor. */
+    private Future<?> pendingRetry;
     private ConnectivityManager.NetworkCallback networkCallback;
 
     /** Guards every read-merge-save of the sync state across main, server, and sender threads. */
@@ -50,7 +54,7 @@ public class AMSListenerService extends NotificationListenerService {
         store = new SyncPreferencesStore(this);
         notificationManager = getSystemService(NotificationManager.class);
         connectivityManager = getSystemService(ConnectivityManager.class);
-        senderExecutor = Executors.newSingleThreadExecutor();
+        senderExecutor = Executors.newSingleThreadScheduledExecutor();
         activeInstance = this;
     }
 
@@ -226,10 +230,25 @@ public class AMSListenerService extends NotificationListenerService {
         if (senderExecutor == null || senderExecutor.isShutdown()) {
             return;
         }
-        senderExecutor.execute(() -> sendCurrentStateBlocking(reason));
+        senderExecutor.execute(() -> sendCurrentStateBlocking(reason, 0));
     }
 
-    private void sendCurrentStateBlocking(String reason) {
+    private void scheduleRetry(String reason, int failedAttempt) {
+        int[] delays = ProtocolKeys.SEND_RETRY_DELAYS_SECONDS;
+        if (failedAttempt >= delays.length || senderExecutor.isShutdown()) {
+            return;
+        }
+        pendingRetry = senderExecutor.schedule(
+                () -> sendCurrentStateBlocking(reason, failedAttempt + 1),
+                delays[failedAttempt],
+                TimeUnit.SECONDS);
+    }
+
+    private void sendCurrentStateBlocking(String reason, int attempt) {
+        if (pendingRetry != null) {
+            pendingRetry.cancel(false);
+            pendingRetry = null;
+        }
         try {
             if (store.isPaused()) {
                 return;
@@ -254,6 +273,7 @@ public class AMSListenerService extends NotificationListenerService {
             }
             if (ackFrame == null) {
                 store.saveLastSyncText("send failed (" + reason + ")");
+                scheduleRetry(reason, attempt);
                 return;
             }
 

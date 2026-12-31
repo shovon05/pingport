@@ -14,6 +14,8 @@ final class SyncAgent: @unchecked Sendable {
     private let sendQueue = DispatchQueue(label: "com.mac.ams.sender")
     private let sendPendingLock = NSLock()
     private var isSendPending = false
+    /// Only touched on sendQueue.
+    private var pendingRetry: DispatchWorkItem?
     private let pairingLock = NSLock()
     private var pendingPairingSecret: Data?
     private var pendingPairingExpiresAt: Date?
@@ -88,6 +90,8 @@ final class SyncAgent: @unchecked Sendable {
                 return "error: expected report on|off"
             }
             let reportedIsDndOn = parts[1] == "on"
+            // A live report is newer than one saved while the agent was not answering.
+            try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
             if shortcutRunner.echoFilter.shouldIgnoreReport(reportedIsDndOn: reportedIsDndOn) {
                 AgentPaths.appendLog("ignored echo report: \(parts[1])")
                 return "ok: echo ignored"
@@ -323,79 +327,100 @@ final class SyncAgent: @unchecked Sendable {
             self.sendPendingLock.lock()
             self.isSendPending = false
             self.sendPendingLock.unlock()
-            let snapshot = self.stateStore.snapshot()
-            guard !snapshot.isPaused,
-                  let peerHost = snapshot.peerHost, !peerHost.isEmpty,
-                  let secret = KeychainSecretStore.loadSecret(),
-                  let keys = try? ProtocolKeys(pairingSecret: secret) else {
-                return
-            }
-
-            // Persist outgoing counter BEFORE sending.
-            guard let counterAndState = try? self.stateStore.update({ state -> (Int64, SyncState) in
-                state.outgoingCounter += 1
-                return (state.outgoingCounter, state.syncState)
-            }) else {
-                return
-            }
-
-            guard let message = try? ProtocolMessage(
-                type: .state,
-                isDndOn: counterAndState.1.isDndOn,
-                stateVersion: counterAndState.1.stateVersion,
-                messageCounter: counterAndState.0
-            ),
-            let frame = try? FrameCodec.encode(
-                message: message,
-                sender: ProtocolConstants.senderMac,
-                key: keys.macToPhoneSymmetricKey
-            ) else {
-                return
-            }
-
-            guard let ackFrame = TcpSyncClient.exchange(
-                host: peerHost,
-                port: snapshot.peerPort,
-                outgoingFrame: frame
-            ) else {
-                AgentPaths.appendLog("send failed (\(reason)) to peer")
-                try? self.stateStore.update { $0.lastSyncResult = "send failed (\(reason))" }
-                return
-            }
-
-            let latest = self.stateStore.snapshot()
-            guard let ack = try? FrameCodec.decode(
-                frameData: ackFrame,
-                expectedSender: ProtocolConstants.senderPhone,
-                key: keys.phoneToMacSymmetricKey,
-                lastAcceptedCounter: latest.effectiveLastAcceptedAckCounter
-            ), ack.type == .ack, KeychainSecretStore.loadSecret() == secret else {
-                AgentPaths.appendLog("ack validation failed (\(reason))")
-                return
-            }
-
-            let applyTarget = try? self.stateStore.update { state -> Bool? in
-                state.lastAcceptedAckCounter = ack.messageCounter
-                state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
-                state.lastSyncResult = "synced (\(reason))"
-                // Paused while the exchange was in flight: accept the counter, ignore the state.
-                if state.isPaused { return nil }
-                let merge = StateMerger.merge(
-                    current: state.syncState,
-                    incoming: SyncState(isDndOn: ack.isDndOn, stateVersion: ack.stateVersion)
-                )
-                state.stateVersion = merge.state.stateVersion
-                if merge.didChangeLocalState {
-                    state.isDndOn = merge.state.isDndOn
-                    return merge.state.isDndOn
-                }
-                return nil
-            }
-            if let applyTarget {
-                self.shortcutRunner.applyDnd(isDndOn: applyTarget)
-            }
-            self.refreshMenuBar()
+            self.performSend(reason: reason, attempt: 0)
         }
+    }
+
+    /// Runs on sendQueue. Retries a bounded number of times if the peer cannot be reached.
+    private func performSend(reason: String, attempt: Int) {
+        pendingRetry?.cancel()
+        pendingRetry = nil
+        let snapshot = stateStore.snapshot()
+        guard !snapshot.isPaused,
+              let peerHost = snapshot.peerHost, !peerHost.isEmpty,
+              let secret = KeychainSecretStore.loadSecret(),
+              let keys = try? ProtocolKeys(pairingSecret: secret) else {
+            return
+        }
+
+        // Persist outgoing counter BEFORE sending.
+        guard let counterAndState = try? stateStore.update({ state -> (Int64, SyncState) in
+            state.outgoingCounter += 1
+            return (state.outgoingCounter, state.syncState)
+        }) else {
+            return
+        }
+
+        guard let message = try? ProtocolMessage(
+            type: .state,
+            isDndOn: counterAndState.1.isDndOn,
+            stateVersion: counterAndState.1.stateVersion,
+            messageCounter: counterAndState.0
+        ),
+        let frame = try? FrameCodec.encode(
+            message: message,
+            sender: ProtocolConstants.senderMac,
+            key: keys.macToPhoneSymmetricKey
+        ) else {
+            return
+        }
+
+        guard let ackFrame = TcpSyncClient.exchange(
+            host: peerHost,
+            port: snapshot.peerPort,
+            outgoingFrame: frame
+        ) else {
+            AgentPaths.appendLog("send failed (\(reason)) to peer")
+            try? stateStore.update { $0.lastSyncResult = "send failed (\(reason))" }
+            scheduleRetry(reason: reason, failedAttempt: attempt)
+            return
+        }
+
+        let latest = stateStore.snapshot()
+        guard let ack = try? FrameCodec.decode(
+            frameData: ackFrame,
+            expectedSender: ProtocolConstants.senderPhone,
+            key: keys.phoneToMacSymmetricKey,
+            lastAcceptedCounter: latest.effectiveLastAcceptedAckCounter
+        ), ack.type == .ack, KeychainSecretStore.loadSecret() == secret else {
+            AgentPaths.appendLog("ack validation failed (\(reason))")
+            return
+        }
+
+        let applyTarget = try? stateStore.update { state -> Bool? in
+            state.lastAcceptedAckCounter = ack.messageCounter
+            state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
+            state.lastSyncResult = "synced (\(reason))"
+            // Paused while the exchange was in flight: accept the counter, ignore the state.
+            if state.isPaused { return nil }
+            let merge = StateMerger.merge(
+                current: state.syncState,
+                incoming: SyncState(isDndOn: ack.isDndOn, stateVersion: ack.stateVersion)
+            )
+            state.stateVersion = merge.state.stateVersion
+            if merge.didChangeLocalState {
+                state.isDndOn = merge.state.isDndOn
+                return merge.state.isDndOn
+            }
+            return nil
+        }
+        if let applyTarget {
+            shortcutRunner.applyDnd(isDndOn: applyTarget)
+        }
+        if attempt > 0 {
+            AgentPaths.appendLog("send succeeded on retry \(attempt) (\(reason))")
+        }
+        refreshMenuBar()
+    }
+
+    private func scheduleRetry(reason: String, failedAttempt: Int) {
+        let delays = ProtocolConstants.sendRetryDelaysSeconds
+        guard failedAttempt < delays.count else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            self?.performSend(reason: reason, attempt: failedAttempt + 1)
+        }
+        pendingRetry = retry
+        sendQueue.asyncAfter(deadline: .now() + .seconds(delays[failedAttempt]), execute: retry)
     }
 
     private func shortStatusLine() -> String {

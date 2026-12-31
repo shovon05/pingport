@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Network
+import AMSProtocol
 
 /// Event-driven monitor for Mac wake and network path changes (no polling, no timers).
 final class SystemEventMonitor: @unchecked Sendable {
@@ -8,7 +9,7 @@ final class SystemEventMonitor: @unchecked Sendable {
     private let monitorQueue = DispatchQueue(label: "com.mac.ams.events")
     private var wakeObserver: NSObjectProtocol?
     private let onRecoveryEvent: @Sendable (String) -> Void
-    private var lastPathStatus: NWPath.Status?
+    private var changeFilter = NetworkChangeFilter()
 
     init(onRecoveryEvent: @escaping @Sendable (String) -> Void) {
         self.onRecoveryEvent = onRecoveryEvent
@@ -25,13 +26,24 @@ final class SystemEventMonitor: @unchecked Sendable {
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            let previous = self.lastPathStatus
-            self.lastPathStatus = path.status
-            if path.status == .satisfied && previous != nil {
-                self.onRecoveryEvent("network-change")
+            if let reason = self.changeFilter.syncReason(signature: Self.signature(of: path)) {
+                self.onRecoveryEvent(reason)
             }
         }
         pathMonitor.start(queue: monitorQueue)
+    }
+
+    /// Interfaces plus gateways. IPv6 gateways come and go on a stable network, so they only
+    /// count when there is no IPv4 gateway.
+    private static func signature(of path: NWPath) -> String? {
+        guard path.status == .satisfied else { return nil }
+        let interfaces = Set(path.availableInterfaces.map(\.name)).sorted()
+        let ipv4Gateways = path.gateways.filter {
+            if case .hostPort(host: .ipv4, port: _) = $0 { return true }
+            return false
+        }
+        let gateways = (ipv4Gateways.isEmpty ? path.gateways : ipv4Gateways).map { "\($0)" }
+        return (interfaces + ["|"] + Set(gateways).sorted()).joined(separator: ",")
     }
 
     func stop() {

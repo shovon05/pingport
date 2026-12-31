@@ -109,6 +109,8 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
   (Mac wake, network change, phone service connect, agent start), sends one
   `"state"` frame, reads one `"ack"` frame, and closes. No connection is held
   open.
+- A failed send is retried after 2, 10, and 30 seconds, then dropped until the
+  next event. A newer send replaces pending retries. There is no polling.
 - Default ports: Mac `47820`, Phone `47821` (configurable).
 - Bonjour/NSD service type: `_ams._tcp` with no pair identifier, secret, or
   sensitive TXT records.

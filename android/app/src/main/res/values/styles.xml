@@ -1,5 +1,5 @@
 <resources>
-    <style name="AppTheme" parent="android:Theme.DeviceDefault.DayNight.NoActionBar">
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/pp_background</item>
         <item name="android:statusBarColor">@color/pp_background</item>
         <item name="android:navigationBarColor">@color/pp_background</item>

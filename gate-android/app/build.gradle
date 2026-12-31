@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.android.ams.gate'
+    namespace 'com.shovon05.pingport.gate'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.android.ams.gate'
+        applicationId 'com.shovon05.pingport.gate'
         minSdk 26
         targetSdk 34
         versionCode 1

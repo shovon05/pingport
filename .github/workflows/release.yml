@@ -19,23 +19,33 @@ jobs:
         working-directory: mac
         run: swift test
 
-      - name: Build and ad-hoc sign arm64 binary
+      - name: Build arm64 binary, PingPort.app bundle, and DMG
         working-directory: mac
         run: |
           swift build -c release --arch arm64
           mkdir -p ../dist
-          cp .build/arm64-apple-macosx/release/ams ../dist/ams-darwin-arm64
-          codesign --force --sign - ../dist/ams-darwin-arm64
+          cp .build/arm64-apple-macosx/release/pingport ../dist/pingport-darwin-arm64
+          codesign --force --sign - ../dist/pingport-darwin-arm64
+          cp Resources/PingPort.icns ../dist/PingPort.icns
+          chmod +x scripts/build-app-bundle.sh scripts/build-dmg.sh
+          ./scripts/build-app-bundle.sh .build/arm64-apple-macosx/release/pingport ../dist/PingPort.app Resources/PingPort.icns
+          ./scripts/build-dmg.sh ../dist/PingPort.app ../dist/PingPort-macOS-arm64.dmg
           cd ../dist
-          shasum -a 256 ams-darwin-arm64 > ams-darwin-arm64.sha256
+          shasum -a 256 pingport-darwin-arm64 > pingport-darwin-arm64.sha256
+          shasum -a 256 PingPort.icns > PingPort.icns.sha256
+          shasum -a 256 PingPort-macOS-arm64.dmg > PingPort-macOS-arm64.dmg.sha256
 
       - name: Upload Mac release asset
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
           name: mac-release
           path: |
-            dist/ams-darwin-arm64
-            dist/ams-darwin-arm64.sha256
+            dist/PingPort-macOS-arm64.dmg
+            dist/PingPort-macOS-arm64.dmg.sha256
+            dist/pingport-darwin-arm64
+            dist/pingport-darwin-arm64.sha256
+            dist/PingPort.icns
+            dist/PingPort.icns.sha256
 
   build-android:
     runs-on: ubuntu-latest
@@ -78,9 +88,9 @@ jobs:
         run: |
           gradle --no-daemon assembleRelease
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk ../dist/ams-android.apk
+          cp app/build/outputs/apk/release/app-release.apk ../dist/pingport-android-arm64-v8a.apk
           cd ../dist
-          sha256sum ams-android.apk > ams-android.apk.sha256
+          sha256sum pingport-android-arm64-v8a.apk > pingport-android-arm64-v8a.apk.sha256
 
       - name: Remove temporary keystore
         if: always()
@@ -91,8 +101,8 @@ jobs:
         with:
           name: android-release
           path: |
-            dist/ams-android.apk
-            dist/ams-android.apk.sha256
+            dist/pingport-android-arm64-v8a.apk
+            dist/pingport-android-arm64-v8a.apk.sha256
 
   publish-release:
     needs: [build-mac, build-android]
@@ -118,9 +128,13 @@ jobs:
         run: |
           gh release create "${TAG}" \
             --repo "${REPO}" \
-            --title "AMS (Android, Mac Sync) ${TAG}" \
+            --title "PingPort ${TAG}" \
             --generate-notes \
-            release-assets/ams-darwin-arm64 \
-            release-assets/ams-darwin-arm64.sha256 \
-            release-assets/ams-android.apk \
-            release-assets/ams-android.apk.sha256
+            release-assets/PingPort-macOS-arm64.dmg \
+            release-assets/PingPort-macOS-arm64.dmg.sha256 \
+            release-assets/pingport-darwin-arm64 \
+            release-assets/pingport-darwin-arm64.sha256 \
+            release-assets/PingPort.icns \
+            release-assets/PingPort.icns.sha256 \
+            release-assets/pingport-android-arm64-v8a.apk \
+            release-assets/pingport-android-arm64-v8a.apk.sha256

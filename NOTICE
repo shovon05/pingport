@@ -1,9 +1,22 @@
-AMS (Android, Mac Sync)
+PingPort
 Copyright 2026 shovon05
 
 This project is licensed under the Apache License, Version 2.0.
 See LICENSE for the license terms.
 
-This is a clean-room implementation written from the protocol specification in
-docs/protocol.md. No code was copied from shovon05/dndSync or
-behnamazimi/mac-android-focus-sync.
+Formerly known as AMS (Android, Mac Sync).
+
+No code was copied from shovon05/dndSync or behnamazimi/mac-android-focus-sync.
+
+Selected design patterns and ideas were adapted from vmd1/gossip
+(https://github.com/vmd1/gossip, licensed under the Apache License, Version 2.0):
+- Post-Shortcut echo settle window (5 s) and Android DND cooldown (3 s)
+- Android -> Mac notification mirroring with RemoteInput reply action selection
+- Bounded duplicate-reply and duplicate-action guard (attemptId deduplication)
+- Rich notification payloads (app icon, avatar, picture, actions, smart replies, live progress/timer/call)
+- One-time login code detection (OneTimeCode) with Copy code action (never auto-pasted)
+- Active notification snapshot reconciliation (NotificationMirrorBook)
+- Per-app forwarded notification filtering (NotificationForwardSettings)
+- Per-device feature toggles for Notifications and Do Not Disturb (FeatureSettings)
+- macOS URL scheme reporting (pingport://dnd?state=on|off) and DND setup guide
+- Android battery optimization health checks (BackgroundHealth) and test notification flow

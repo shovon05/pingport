@@ -18,6 +18,8 @@ gate-android/local.properties
 *.secret
 *.key
 pairing.*
+pingport-state.json
+pingport-config.json
 ams-state.json
 ams-config.json
 .env

@@ -2,34 +2,35 @@
 import PackageDescription
 
 let package = Package(
-    name: "AMS",
+    name: "PingPort",
     platforms: [
         .macOS(.v15)
     ],
     products: [
-        .library(name: "AMSProtocol", targets: ["AMSProtocol"]),
-        .executable(name: "ams", targets: ["ams"])
+        .library(name: "PingPortProtocol", targets: ["PingPortProtocol"]),
+        .executable(name: "pingport", targets: ["pingport"])
     ],
     targets: [
         .target(
-            name: "AMSProtocol",
-            path: "Sources/AMSProtocol"
+            name: "PingPortProtocol",
+            path: "Sources/PingPortProtocol"
         ),
         .executableTarget(
-            name: "ams",
-            dependencies: ["AMSProtocol"],
-            path: "Sources/ams",
+            name: "pingport",
+            dependencies: ["PingPortProtocol"],
+            path: "Sources/pingport",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("Network"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("UserNotifications")
             ]
         ),
         .testTarget(
-            name: "AMSProtocolTests",
-            dependencies: ["AMSProtocol"],
-            path: "Tests/AMSProtocolTests"
+            name: "PingPortProtocolTests",
+            dependencies: ["PingPortProtocol"],
+            path: "Tests/PingPortProtocolTests"
         )
     ]
 )

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pp_background">#0B0F17</color>
+    <color name="pp_surface">#141B27</color>
+    <color name="pp_surface_subtle">#1C2535</color>
+    <color name="pp_stroke">#263145</color>
+    <color name="pp_text_primary">#F3F4F6</color>
+    <color name="pp_text_secondary">#9AA5B8</color>
+    <color name="pp_accent">#409CFF</color>
+    <color name="pp_accent_soft">#132A4A</color>
+    <color name="pp_success">#2DD4BF</color>
+    <color name="pp_success_soft">#0D2E2B</color>
+    <color name="pp_warning">#FBBF24</color>
+    <color name="pp_warning_soft">#33250B</color>
+    <color name="pp_danger">#F87171</color>
+</resources>

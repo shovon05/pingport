@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace 'com.android.ams'
+    namespace 'com.shovon05.pingport'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.android.ams'
+        applicationId 'com.shovon05.pingport'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0.0'
+        versionCode 4
+        versionName '1.2.1'
     }
 
     signingConfigs {

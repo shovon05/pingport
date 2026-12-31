@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AMSGate"
+rootProject.name = "PingPortGate"
 include(":app")

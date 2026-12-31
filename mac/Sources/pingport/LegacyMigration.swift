@@ -39,15 +39,16 @@ enum LegacyMigration {
     }
 
     static func migrateKeychainSecretIfNeeded() {
-        guard KeychainSecretStore.loadSecret() == nil,
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: legacyStateFileUrl.path),
+              KeychainSecretStore.loadSecret() == nil,
               let legacySecret = KeychainSecretStore.loadSecret(serviceName: legacyKeychainService) else {
             return
         }
         do {
             try KeychainSecretStore.saveSecret(legacySecret)
-            AgentPaths.appendLog("migrated legacy pairing secret from Keychain service com.mac.ams (original preserved)")
         } catch {
-            AgentPaths.appendLog("legacy Keychain migration failed: \(error.localizedDescription)")
+            // Silent fail; user can pair fresh anytime.
         }
     }
 

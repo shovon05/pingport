@@ -52,7 +52,6 @@ final class SetupViewModel {
     var onGeneratePairing: (() -> String?)?
     var onTogglePause: (() -> Void)?
     var onUnpair: (() -> Void)?
-    var onOpenLogs: (() -> Void)?
     var onCheckUpdates: ((Bool) -> Void)?
     var onInstallUpdate: ((AvailableUpdate) -> Void)?
 
@@ -440,12 +439,6 @@ private struct SetupWindowView: View {
                     HStack(spacing: 8) {
                         Button(viewModel.isPaused ? "Resume" : "Pause") {
                             viewModel.onTogglePause?()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("Log") {
-                            viewModel.onOpenLogs?()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

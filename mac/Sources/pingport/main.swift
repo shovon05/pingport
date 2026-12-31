@@ -126,16 +126,12 @@ case "menubar":
     print(requireRunningAgentResponse("menubar \(arguments[1])"))
 
 case "logs":
-    if let content = try? String(contentsOf: AgentPaths.logFileUrl, encoding: .utf8) {
-        print(content, terminator: "")
-    } else {
-        print("No logs yet at \(AgentPaths.logFileUrl.path)")
-    }
+    print("PingPort keeps no logs. Use: pingport status")
 
 default:
     print("""
     Usage: pingport <command>
-      open            Open the PingPort setup & pairing window
+      open            Open the PingPort Status window
       install         Install and start the LaunchAgent
       uninstall       Stop and remove the LaunchAgent
       pair            Show a QR code and open a 2-minute pairing window
@@ -145,6 +141,5 @@ default:
       pause           Pause syncing
       resume          Resume syncing and exchange state
       menubar on|off  Toggle menu bar status item (default: on)
-      logs            Print agent logs
     """)
 }

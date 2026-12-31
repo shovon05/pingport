@@ -68,7 +68,7 @@ public class SettingsActivity extends Activity {
     private static final int MAX_PAIRING_INPUT_LENGTH = 512;
     private static final int REQUEST_POST_NOTIFICATIONS = 401;
     private static final int REQUEST_CAMERA_PERMISSION = 402;
-    private static final String CURRENT_VERSION = "1.4.1";
+    private static final String CURRENT_VERSION = "1.4.2";
 
     private static final PathInterpolator EMPHASIZED_DECEL = new PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f);
     private static final long NAV_ANIM_DURATION_MS = 260L;
@@ -243,6 +243,19 @@ public class SettingsActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && Intent.ACTION_MAIN.equals(intent.getAction())) {
+            backStack.clear();
+            isEditingDeviceName = false;
+            currentPage = Page.HOME;
+            syncPredictiveBackCallback();
+            renderCurrentPage(NavDirection.NONE);
+        }
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -341,6 +354,7 @@ public class SettingsActivity extends Activity {
                 .translationY(0f)
                 .setDuration(ENTRY_ANIM_DURATION_MS)
                 .setInterpolator(EMPHASIZED_DECEL)
+                .withLayer()
                 .start();
     }
 
@@ -359,6 +373,7 @@ public class SettingsActivity extends Activity {
                 .translationX(0f)
                 .setDuration(NAV_ANIM_DURATION_MS)
                 .setInterpolator(EMPHASIZED_DECEL)
+                .withLayer()
                 .start();
     }
 
@@ -1139,7 +1154,7 @@ public class SettingsActivity extends Activity {
                 ? "Battery optimisation is unrestricted for PingPort."
                 : "Android may pause PingPort in the background. Set battery usage to Unrestricted.");
         if (BackgroundHealth.isXiaomiOrPoco()) {
-            healthMsg.append("\n\nHyperOS / POCO tip: App info → Battery saver → No restrictions, and enable Autostart.");
+            healthMsg.append("\n\nHyperOS / POCO (required for screen-off sync):\n1. App info → Battery saver → No restrictions\n2. App info → Autostart → ON\n3. Lock PingPort in Recents if HyperOS kills background sockets");
         } else if (BackgroundHealth.isSamsung()) {
             healthMsg.append("\n\nSamsung tip: Exclude PingPort from Sleeping apps / Deep sleeping apps.");
         }

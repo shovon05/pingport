@@ -40,8 +40,8 @@ enum LaunchAgentInstaller {
             "ProgramArguments": [executablePath, "run"],
             "RunAtLoad": true,
             "KeepAlive": true,
-            "StandardOutPath": AgentPaths.logFileUrl.path,
-            "StandardErrorPath": AgentPaths.logFileUrl.path
+            "StandardOutPath": "/dev/null",
+            "StandardErrorPath": "/dev/null"
         ]
 
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)

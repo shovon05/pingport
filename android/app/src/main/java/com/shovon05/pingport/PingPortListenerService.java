@@ -246,10 +246,7 @@ public class PingPortListenerService extends NotificationListenerService {
         Notification notification = statusBarNotification.getNotification();
         Bundle extras = notification.extras;
         String title = readExtraString(extras, Notification.EXTRA_TITLE);
-        String text = readExtraString(extras, Notification.EXTRA_TEXT);
-        if (text.isEmpty()) {
-            text = readExtraString(extras, Notification.EXTRA_BIG_TEXT);
-        }
+        String text = readNotificationBodyText(extras);
 
         String notificationId = truncate(statusBarNotification.getKey(), MAX_ID_LENGTH);
         String packageName = statusBarNotification.getPackageName();
@@ -349,10 +346,7 @@ public class PingPortListenerService extends NotificationListenerService {
             return false;
         }
         String title = readExtraString(extras, Notification.EXTRA_TITLE);
-        String text = readExtraString(extras, Notification.EXTRA_TEXT);
-        if (text.isEmpty()) {
-            text = readExtraString(extras, Notification.EXTRA_BIG_TEXT);
-        }
+        String text = readNotificationBodyText(extras);
         return !title.isEmpty() || !text.isEmpty() || live != null;
     }
 
@@ -784,6 +778,36 @@ public class PingPortListenerService extends NotificationListenerService {
         }
     }
 
+    private static String readNotificationBodyText(Bundle extras) {
+        String text = readExtraString(extras, Notification.EXTRA_TEXT);
+        if (!text.isEmpty()) {
+            return text;
+        }
+        text = readExtraString(extras, Notification.EXTRA_BIG_TEXT);
+        if (!text.isEmpty()) {
+            return text;
+        }
+        if (extras == null) {
+            return "";
+        }
+        // Messenger / WhatsApp MessagingStyle sometimes store message body only in EXTRA_MESSAGES.
+        try {
+            android.os.Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if (messages != null && messages.length > 0) {
+                android.os.Parcelable last = messages[messages.length - 1];
+                if (last instanceof Bundle) {
+                    CharSequence msgText = ((Bundle) last).getCharSequence("text");
+                    if (msgText != null) {
+                        return msgText.toString().trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Best-effort fallback.
+        }
+        return "";
+    }
+
     private static String readExtraString(Bundle extras, String key) {
         if (extras == null) {
             return "";
@@ -943,7 +967,13 @@ public class PingPortListenerService extends NotificationListenerService {
         ProtocolMessage create() throws Exception;
     }
 
+    private static final int[] NOTIFICATION_RETRY_DELAYS_SECONDS = new int[] { 2, 6 };
+
     private void sendNotificationMessageAsync(MessageSupplier messageSupplier) {
+        sendNotificationMessageAsync(messageSupplier, 0);
+    }
+
+    private void sendNotificationMessageAsync(MessageSupplier messageSupplier, int attempt) {
         if (senderExecutor == null || senderExecutor.isShutdown()) {
             return;
         }
@@ -952,7 +982,14 @@ public class PingPortListenerService extends NotificationListenerService {
                 if (store.isPaused() || !store.isNotificationsEnabled() || !store.isPaired()) {
                     return;
                 }
-                exchangeAndVerify(messageSupplier);
+                if (exchangeAndVerify(messageSupplier) == null
+                        && attempt < NOTIFICATION_RETRY_DELAYS_SECONDS.length
+                        && !senderExecutor.isShutdown()) {
+                    senderExecutor.schedule(
+                            () -> sendNotificationMessageAsync(messageSupplier, attempt + 1),
+                            NOTIFICATION_RETRY_DELAYS_SECONDS[attempt],
+                            TimeUnit.SECONDS);
+                }
             } catch (Exception ignored) {
                 // Best-effort notification relay; next event reconciles state.
             }

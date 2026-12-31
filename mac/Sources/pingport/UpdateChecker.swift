@@ -12,7 +12,7 @@ struct AvailableUpdate: Sendable, Equatable {
 /// Event-driven GitHub Releases updater (zero polling timers, max once per 6 hours automatically).
 /// Verifies SHA-256 checksum before installing the downloaded PingPort-macOS-arm64.dmg.
 enum UpdateChecker {
-    static let currentVersion = "1.4.1"
+    static let currentVersion = "1.4.2"
     static let repositoryUrl = URL(string: "https://github.com/shovon05/pingport")!
     private static let latestReleaseApiUrl = URL(string: "https://api.github.com/repos/shovon05/pingport/releases/latest")!
     private static let minimumAutoCheckInterval: TimeInterval = 6 * 60 * 60

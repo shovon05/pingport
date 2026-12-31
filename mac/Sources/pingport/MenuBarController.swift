@@ -16,7 +16,6 @@ final class MenuBarController: NSObject {
     private let onOpenDndSetup: () -> Void
     private let onOpenNotificationSettings: () -> Void
     private let onTogglePause: () -> Void
-    private let onOpenLogs: () -> Void
     private let onQuit: () -> Void
 
     init(
@@ -29,7 +28,6 @@ final class MenuBarController: NSObject {
         onOpenDndSetup: @escaping () -> Void,
         onOpenNotificationSettings: @escaping () -> Void,
         onTogglePause: @escaping () -> Void,
-        onOpenLogs: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.statusProvider = statusProvider
@@ -41,7 +39,6 @@ final class MenuBarController: NSObject {
         self.onOpenDndSetup = onOpenDndSetup
         self.onOpenNotificationSettings = onOpenNotificationSettings
         self.onTogglePause = onTogglePause
-        self.onOpenLogs = onOpenLogs
         self.onQuit = onQuit
         super.init()
     }
@@ -176,10 +173,6 @@ final class MenuBarController: NSObject {
         togglePause.target = self
         menu.addItem(togglePause)
 
-        let openLogs = NSMenuItem(title: "Open Agent Log", action: #selector(handleOpenLogs), keyEquivalent: "l")
-        openLogs.target = self
-        menu.addItem(openLogs)
-
         menu.addItem(NSMenuItem.separator())
 
         let quitItem = NSMenuItem(title: "Quit PingPort", action: #selector(handleQuit), keyEquivalent: "q")
@@ -212,7 +205,6 @@ final class MenuBarController: NSObject {
         onTogglePause()
         refresh()
     }
-    @objc private func handleOpenLogs() { onOpenLogs() }
     @objc private func handleQuit() { onQuit() }
 }
 

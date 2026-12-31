@@ -34,6 +34,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
     @MainActor
     func runForever(openWindowOnStart: Bool = false) throws {
         try AgentPaths.ensurePrivateDirectories()
+        AgentPaths.removeLegacyLogFile()
         LegacyMigration.migrateKeychainSecretIfNeeded()
         let initialState = stateStore.snapshot()
 
@@ -124,9 +125,6 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             _ = self?.handleControlCommand("unpair")
             self?.refreshSetupWindow()
         }
-        windowController.viewModel.onOpenLogs = {
-            NSWorkspace.shared.open(AgentPaths.logFileUrl)
-        }
         windowController.viewModel.onCheckUpdates = { [weak self] force in
             self?.checkForUpdates(force: force)
         }
@@ -170,9 +168,6 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 let paused = self.stateStore.snapshot().isPaused
                 _ = self.handleControlCommand(paused ? "resume" : "pause")
             },
-            onOpenLogs: {
-                NSWorkspace.shared.open(AgentPaths.logFileUrl)
-            },
             onQuit: {
                 NSApplication.shared.terminate(nil)
             }
@@ -187,6 +182,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         sendCurrentStateToPeer(reason: "agent-start")
 
         installMainMenu()
+        app.delegate = self
 
         let isPaired = KeychainSecretStore.loadSecret() != nil
         if openWindowOnStart || !isPaired {
@@ -239,6 +235,15 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         mainMenu.addItem(editMenuItem)
 
         NSApplication.shared.mainMenu = mainMenu
+    }
+
+    private func openStatusWindow() {
+        let isPaired = KeychainSecretStore.loadSecret() != nil
+        Task { @MainActor [weak self] in
+            self?.refreshSetupWindow()
+            self?.setupWindowController?.show(tab: .status, generateQrIfUnpaired: !isPaired)
+            self?.checkForUpdates(force: false)
+        }
     }
 
     private func consumePendingReport() {
@@ -1025,7 +1030,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let isPaired = KeychainSecretStore.loadSecret() != nil
         let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
         return ([
-            "Version: 1.4.1 (arm64)",
+            "Version: 1.4.2 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",
@@ -1055,5 +1060,13 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             }
         }
         return "mac.local"
+    }
+}
+
+extension SyncAgent: NSApplicationDelegate {
+    @MainActor
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openStatusWindow()
+        return true
     }
 }

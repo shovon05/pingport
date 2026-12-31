@@ -32,14 +32,23 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 
 ### macOS (Apple Silicon / M4)
 
-**Recommended (DMG installer):**
+**Recommended (Homebrew — zero `xattr` hassle):**
+```sh
+brew install --cask shovon05/tap/pingport
+```
+To update later:
+```sh
+brew upgrade --cask pingport
+```
+
+**Alternative (DMG installer):**
 1. Download `PingPort-macOS-arm64.dmg` from the [latest release](https://github.com/shovon05/pingport/releases/latest).
 2. Open the DMG and drag **PingPort.app** into **Applications**.
 3. Open **PingPort.app**. Because release binaries are **ad-hoc signed, not notarized**, if macOS blocks first launch run:
    ```sh
    xattr -cr /Applications/PingPort.app
    ```
-   or allow it under **System Settings → Privacy & Security → Open Anyway**.
+   *(Future updates via **Status → Check Updates → Update Now** clear quarantine automatically and never trigger Keychain password prompts.)*
 4. Inside **PingPort.app**:
    - Open the **Status** tab to allow **Notifications**, rename **This Mac**, toggle the **menu bar icon**, and expand **Pair a new device** for a 2-minute QR code.
    - Open the **DND Setup** tab for one-click copy-paste Shortcuts AI / Siri prompts (or collapsed manual steps) to bridge Do Not Disturb:
@@ -96,12 +105,13 @@ macOS protects two user-owned items from shell scripts, so remove them manually 
 
 ## CLI Commands (macOS)
 
-`pingport open` · `pingport install` · `pingport uninstall` · `pingport pair` · `pingport unpair` · `pingport status` · `pingport report on|off` · `pingport pause` · `pingport resume` · `pingport menubar on|off` · `pingport logs`
+`pingport open` · `pingport install` · `pingport uninstall` · `pingport pair` · `pingport unpair` · `pingport status` · `pingport report on|off` · `pingport pause` · `pingport resume` · `pingport menubar on|off`
 
 ## Security & Privacy
 
 - Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_NOTIFICATION_POLICY`, `POST_NOTIFICATIONS` (optional local test banner), and `CAMERA` (requested at runtime only when scanning the Mac's QR code inside the app). No `QUERY_ALL_PACKAGES` or `REQUEST_INSTALL_PACKAGES` permission.
-- `android:allowBackup="false"`, secrets stored in Android Keystore and macOS Keychain.
+- `android:allowBackup="false"`, secrets stored in Android Keystore and `~/.local/share/pingport/pairing-secret` (`0600` file inside `0700` dir on macOS — zero Keychain prompts across updates).
+- Zero activity or notification logs stored on either device.
 - Unauthenticated, malformed, oversized (`>65502` bytes), wrong-version, wrong-sender, or replayed frames close silently with no state change.
 - No network data is ever executed by a shell.
 - No pairing secrets or tokens are written to logs or Bonjour/NSD records.

@@ -369,7 +369,7 @@ private struct SetupWindowView: View {
                 .padding(.top, 4)
             }
 
-            Text("PingPort 1.2.1 (arm64 · Apple Silicon)")
+            Text("PingPort 1.2.2 (arm64 · Apple Silicon)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -411,63 +411,101 @@ private struct SetupWindowView: View {
         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: - DND Setup Tab (modeled after vmd1/gossip DNDSetupView)
+    // MARK: - DND Setup Tab (simplified with copy-paste Shortcuts prompts)
 
     private var dndSetupTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("macOS doesn't let apps read or change Focus directly. PingPort bridges Do Not Disturb through the Shortcuts app — set these up once:")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            GroupBox("1. Reporting (Mac → Phone)") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Shortcuts → Automation → “+” → “When Focus is turned on” → Action: “Open URL”")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    copyRow("pingport://dnd?state=on", notice: "Copied URL: pingport://dnd?state=on")
-
-                    Text("Shortcuts → Automation → “+” → “When Focus is turned off” → Action: “Open URL”")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    copyRow("pingport://dnd?state=off", notice: "Copied URL: pingport://dnd?state=off")
-
-                    Text("For both automations, choose “Run Immediately” (turn off “Ask Before Running”). No Terminal script needed.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 4)
-            }
-
-            GroupBox("2. Control (Phone → Mac)") {
-                VStack(alignment: .leading, spacing: 10) {
-                    shortcutStatusRow(name: "PingPort On", ready: viewModel.hasShortcutOn, action: "Set Focus → Turn Do Not Disturb On")
-                    shortcutStatusRow(name: "PingPort Off", ready: viewModel.hasShortcutOff, action: "Set Focus → Turn Do Not Disturb Off")
+            GroupBox("Shortcuts Status") {
+                VStack(alignment: .leading, spacing: 8) {
+                    shortcutStatusRow(name: "PingPort On", ready: viewModel.hasShortcutOn)
+                    shortcutStatusRow(name: "PingPort Off", ready: viewModel.hasShortcutOff)
 
                     HStack(spacing: 8) {
-                        Button("Open Shortcuts App") {
+                        Button("Open Shortcuts") {
                             viewModel.openShortcutsApp()
                         }
                         .buttonStyle(.borderedProminent)
-                        Button("Refresh Status") {
+                        Button("Refresh") {
                             viewModel.onRefreshRequested?()
                         }
                         .buttonStyle(.bordered)
                     }
+                    .padding(.top, 2)
                 }
                 .padding(.top, 4)
             }
 
-            GroupBox("Optional CLI Alternative") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("If you prefer “Run Shell Script” instead of Open URL:")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report on", notice: "Copied CLI report on command")
-                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report off", notice: "Copied CLI report off command")
+            GroupBox("Quick Setup Prompts (Paste in Shortcuts AI / Siri)") {
+                VStack(alignment: .leading, spacing: 10) {
+                    promptCard(
+                        title: "1. Shortcut: PingPort On",
+                        prompt: "Create a shortcut named \"PingPort On\" that turns Do Not Disturb on until turned off."
+                    )
+                    promptCard(
+                        title: "2. Shortcut: PingPort Off",
+                        prompt: "Create a shortcut named \"PingPort Off\" that turns Do Not Disturb off."
+                    )
+                    promptCard(
+                        title: "3. Automation: When DND Turns On",
+                        prompt: "Create an automation that runs immediately when Do Not Disturb turns on and opens URL pingport://dnd?state=on"
+                    )
+                    promptCard(
+                        title: "4. Automation: When DND Turns Off",
+                        prompt: "Create an automation that runs immediately when Do Not Disturb turns off and opens URL pingport://dnd?state=off"
+                    )
                 }
                 .padding(.top, 4)
             }
+
+            DisclosureGroup("Manual steps & CLI alternative") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Automations (choose Run Immediately):")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    copyRow("pingport://dnd?state=on", notice: "Copied: pingport://dnd?state=on")
+                    copyRow("pingport://dnd?state=off", notice: "Copied: pingport://dnd?state=off")
+
+                    Text("Shortcuts (single Set Focus action):")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                    copyRow("PingPort On", notice: "Copied: PingPort On")
+                    copyRow("PingPort Off", notice: "Copied: PingPort Off")
+
+                    Text("Optional Run Shell Script fallback:")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report on", notice: "Copied CLI report on")
+                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report off", notice: "Copied CLI report off")
+                }
+                .padding(.top, 8)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
+    }
+
+    private func promptCard(title: String, prompt: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button("Copy Prompt") {
+                    viewModel.copyToClipboard(prompt, notice: "Copied prompt: \(title)")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            Text(prompt)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func copyRow(_ value: String, notice: String) -> some View {
@@ -488,24 +526,17 @@ private struct SetupWindowView: View {
         .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private func shortcutStatusRow(name: String, ready: Bool, action: String) -> some View {
+    private func shortcutStatusRow(name: String, ready: Bool) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(ready ? Color.green : Color.orange)
                 .frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\u{201C}\(name)\u{201D} — \(ready ? "Ready" : "Missing")")
-                    .font(.subheadline.weight(.medium))
-                Text("Add action: \(action)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(name)
+                .font(.subheadline.weight(.medium))
             Spacer()
-            Button("Copy Name") {
-                viewModel.copyToClipboard(name, notice: "Copied: \(name)")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            Text(ready ? "Ready" : "Missing")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(ready ? Color.green : Color.orange)
         }
     }
 

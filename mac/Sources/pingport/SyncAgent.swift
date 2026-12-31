@@ -894,7 +894,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let isPaired = KeychainSecretStore.loadSecret() != nil
         let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
         return ([
-            "Version: 1.2.1 (arm64)",
+            "Version: 1.2.2 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",

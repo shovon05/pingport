@@ -12,7 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Throwaway Phase 1 UI for verifying Notification Policy access and setInterruptionFilter on HyperOS.
+ * Throwaway Phase 1 UI for verifying Notification Policy access and setInterruptionFilter on a device.
  */
 public class GateMainActivity extends Activity {
     private TextView statusTextView;

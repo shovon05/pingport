@@ -12,6 +12,8 @@ final class SyncAgent: @unchecked Sendable {
     private var eventMonitor: SystemEventMonitor?
     private var menuBarController: MenuBarController?
     private let sendQueue = DispatchQueue(label: "com.mac.ams.sender")
+    private let sendPendingLock = NSLock()
+    private var isSendPending = false
     private let pairingLock = NSLock()
     private var pendingPairingSecret: Data?
     private var pendingPairingExpiresAt: Date?
@@ -62,8 +64,18 @@ final class SyncAgent: @unchecked Sendable {
         self.menuBarController = controller
 
         AgentPaths.appendLog("agent started on port \(initialState.listenPort)")
+        consumePendingReport()
         sendCurrentStateToPeer(reason: "agent-start")
         app.run()
+    }
+
+    private func consumePendingReport() {
+        guard let data = try? Data(contentsOf: AgentPaths.pendingReportUrl) else { return }
+        try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
+        let value = String(decoding: data, as: UTF8.self)
+        guard value == "on" || value == "off" else { return }
+        AgentPaths.appendLog("applying report saved while agent was stopped: \(value)")
+        _ = handleControlCommand("report \(value)")
     }
 
     private func handleControlCommand(_ rawCommand: String) -> String {
@@ -81,14 +93,20 @@ final class SyncAgent: @unchecked Sendable {
                 return "ok: echo ignored"
             }
             do {
-                let updated = try stateStore.update { state -> PersistedAgentState in
-                    let next = StateMerger.nextUserState(
-                        isDndOn: reportedIsDndOn,
-                        highestSeenVersion: state.stateVersion
-                    )
+                let changed = try stateStore.update { state -> PersistedAgentState? in
+                    guard let next = StateMerger.localChange(
+                        current: state.syncState,
+                        observedIsDndOn: reportedIsDndOn
+                    ) else {
+                        return nil
+                    }
                     state.isDndOn = next.isDndOn
                     state.stateVersion = next.stateVersion
                     return state
+                }
+                guard let updated = changed else {
+                    AgentPaths.appendLog("report matches known state: \(parts[1])")
+                    return "ok: unchanged"
                 }
                 AgentPaths.appendLog("local report: dnd=\(updated.isDndOn) v=\(updated.stateVersion)")
                 sendCurrentStateToPeer(reason: "user-report")
@@ -125,6 +143,7 @@ final class SyncAgent: @unchecked Sendable {
                 state.peerHost = nil
                 state.outgoingCounter = 0
                 state.lastAcceptedCounter = 0
+                state.lastAcceptedAckCounter = 0
                 state.lastSyncResult = "unpaired"
             }
             AgentPaths.appendLog("unpaired and cleared pairing secret")
@@ -211,7 +230,7 @@ final class SyncAgent: @unchecked Sendable {
             }
         }
 
-        guard let message = decodedMessage, let keys = activeKeys else {
+        guard let message = decodedMessage, let keys = activeKeys, message.type == .state else {
             // Close silently on invalid length, auth, version, sender, or counter.
             return nil
         }
@@ -236,14 +255,13 @@ final class SyncAgent: @unchecked Sendable {
 
         do {
             let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
+                state.lastAcceptedAckCounter = completedNewPairing ? 0 : state.effectiveLastAcceptedAckCounter
                 state.lastAcceptedCounter = message.messageCounter
                 if !remoteIp.isEmpty {
                     state.peerHost = remoteIp
                 }
-                let merge = StateMerger.merge(
-                    current: state.syncState,
-                    incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
-                )
+                let incoming = SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
+                let merge = StateMerger.merge(current: state.syncState, incoming: incoming)
                 let applyTarget: Bool?
                 if !state.isPaused && merge.didChangeLocalState {
                     state.isDndOn = merge.state.isDndOn
@@ -258,7 +276,12 @@ final class SyncAgent: @unchecked Sendable {
                 state.outgoingCounter += 1
                 state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
                 state.lastSyncResult = "received \(message.type.rawValue)"
-                return (applyTarget, state.outgoingCounter, state.syncState)
+                let reply = StateMerger.ackState(
+                    isPaused: state.isPaused,
+                    current: state.syncState,
+                    incoming: incoming
+                )
+                return (applyTarget, state.outgoingCounter, reply)
             }
             shouldApplyDnd = result.0
             responseCounter = result.1
@@ -288,8 +311,18 @@ final class SyncAgent: @unchecked Sendable {
     }
 
     private func sendCurrentStateToPeer(reason: String) {
+        // Each send reads the latest state, so one queued send covers any number of requests.
+        sendPendingLock.lock()
+        let alreadyPending = isSendPending
+        isSendPending = true
+        sendPendingLock.unlock()
+        if alreadyPending { return }
+
         sendQueue.async { [weak self] in
             guard let self else { return }
+            self.sendPendingLock.lock()
+            self.isSendPending = false
+            self.sendPendingLock.unlock()
             let snapshot = self.stateStore.snapshot()
             guard !snapshot.isPaused,
                   let peerHost = snapshot.peerHost, !peerHost.isEmpty,
@@ -335,16 +368,18 @@ final class SyncAgent: @unchecked Sendable {
                 frameData: ackFrame,
                 expectedSender: ProtocolConstants.senderPhone,
                 key: keys.phoneToMacSymmetricKey,
-                lastAcceptedCounter: latest.lastAcceptedCounter
-            ) else {
+                lastAcceptedCounter: latest.effectiveLastAcceptedAckCounter
+            ), ack.type == .ack, KeychainSecretStore.loadSecret() == secret else {
                 AgentPaths.appendLog("ack validation failed (\(reason))")
                 return
             }
 
             let applyTarget = try? self.stateStore.update { state -> Bool? in
-                state.lastAcceptedCounter = ack.messageCounter
+                state.lastAcceptedAckCounter = ack.messageCounter
                 state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
                 state.lastSyncResult = "synced (\(reason))"
+                // Paused while the exchange was in flight: accept the counter, ignore the state.
+                if state.isPaused { return nil }
                 let merge = StateMerger.merge(
                     current: state.syncState,
                     incoming: SyncState(isDndOn: ack.isDndOn, stateVersion: ack.stateVersion)

@@ -71,7 +71,25 @@ case "report":
         fputs("Usage: ams report on|off\n", stderr)
         exit(1)
     }
-    print(requireRunningAgentResponse("report \(arguments[1])"))
+    let reportCommand = "report \(arguments[1])"
+    if let response = UnixControlSocketClient.send(command: reportCommand) {
+        print(response)
+        break
+    }
+    do {
+        try AgentPaths.ensurePrivateDirectories()
+        try Data(arguments[1].utf8).write(to: AgentPaths.pendingReportUrl, options: [.atomic])
+    } catch {
+        fputs("ams agent is not running and the report could not be saved\n", stderr)
+        exit(1)
+    }
+    // The agent may have started between the failed send and the write.
+    if let response = UnixControlSocketClient.send(command: reportCommand) {
+        try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
+        print(response)
+    } else {
+        print("ams agent is not running; report saved and will sync when it starts")
+    }
 
 case "pause":
     print(requireRunningAgentResponse("pause"))

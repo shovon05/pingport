@@ -73,6 +73,12 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
 - Each receiver persists the highest accepted `messageCounter` from its peer
   **only after** frame length, version, sender, AES-GCM tag, and JSON
   validation succeed.
+- Accepted counters are tracked separately for `"state"` and `"ack"` messages.
+  Both devices may dial at once, so a `"state"` and an `"ack"` can arrive out of
+  order on two connections; within one type, order is guaranteed.
+- A listener accepts only `"state"`; a dialer accepts only `"ack"`.
+- Counters belong to a pairing secret. Pairing again with the same code must
+  not reset them.
 - Any incoming message with `messageCounter <= lastAcceptedCounter` is
   rejected silently with no state change.
 
@@ -89,6 +95,12 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
 - When a peer receives a `"state"` message, it merges the state, applies any
   change locally, and replies with an `"ack"` frame carrying the receiver's
   **current** state (so the sender converges too).
+- A **paused** receiver changes nothing locally and its `"ack"` echoes the
+  sender's own state, so it never changes the sender.
+- A local observation equal to the stored state is not a change and does not
+  bump `stateVersion`.
+- On start, each device compares or replays DND changes that happened while it
+  was not running and treats them as local user changes.
 
 ## 7. Transport & Discovery
 

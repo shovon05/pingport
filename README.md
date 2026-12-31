@@ -4,7 +4,7 @@ Minimal, event-driven, end-to-end encrypted Do Not Disturb sync between one Mac
 and one Android phone over direct TCP on the same Wi-Fi.
 
 - **License:** Apache-2.0 (clean-room implementation; see `NOTICE`)
-- **Android package:** `com.android.ams` (Java, plain Views, `minSdk 34`, `targetSdk 34`)
+- **Android package:** `com.android.ams` (Java, plain Views, `minSdk 26` / Android 8.0+, `targetSdk 34`)
 - **Mac identifier / launchd label:** `com.mac.ams` (Swift CLI, macOS 26+)
 - **No cloud, no accounts, no Firebase, no analytics, no polling, no wake locks, no held multicast lock.**
 
@@ -29,7 +29,7 @@ and one Android phone over direct TCP on the same Wi-Fi.
   framed AES-256-GCM messages with `[version, sender]` AAD, persistent replay
   counters, and `stateVersion` merge (higher wins, tie = DND on).
 - **Phase 1 Gate App (`gate-android/`)**: throwaway `com.android.ams.gate`
-  app to verify HyperOS behavior before daily use.
+  app to verify DND behavior on any Android device before daily use.
 
 ## Mac Quick Start
 

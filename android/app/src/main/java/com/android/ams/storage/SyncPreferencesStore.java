@@ -8,6 +8,7 @@ import android.util.Base64;
 import com.android.ams.protocol.ProtocolKeys;
 import com.android.ams.protocol.StateMerger;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -32,6 +33,9 @@ public final class SyncPreferencesStore {
     private static final String KEY_STATE_VERSION = "state_version";
     private static final String KEY_OUTGOING_COUNTER = "outgoing_counter";
     private static final String KEY_LAST_ACCEPTED_COUNTER = "last_accepted_counter";
+    private static final String KEY_LAST_ACCEPTED_ACK_COUNTER = "last_accepted_ack_counter";
+    private static final String KEY_COUNTERS_SECRET_HASH = "counters_secret_hash";
+    private static final String KEY_IS_APPLY_PENDING = "is_apply_pending";
     private static final String KEY_IS_PAUSED = "is_paused";
     private static final String KEY_LAST_SYNC = "last_sync";
 
@@ -50,13 +54,20 @@ public final class SyncPreferencesStore {
             byte[] ciphertext = cipher.doFinal(secret);
             byte[] iv = cipher.getIV();
 
-            preferences.edit()
-                    .putString(KEY_ENCRYPTED_SECRET, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+            // Counters belong to a secret: scanning the same code again must not rewind them.
+            String secretHash = Base64.encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(secret), Base64.NO_WRAP);
+            SharedPreferences.Editor editor = preferences.edit();
+            if (!secretHash.equals(preferences.getString(KEY_COUNTERS_SECRET_HASH, null))) {
+                editor.putString(KEY_COUNTERS_SECRET_HASH, secretHash)
+                        .putLong(KEY_OUTGOING_COUNTER, 0L)
+                        .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
+                        .putLong(KEY_LAST_ACCEPTED_ACK_COUNTER, 0L);
+            }
+            editor.putString(KEY_ENCRYPTED_SECRET, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
                     .putString(KEY_SECRET_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
                     .putString(KEY_MAC_HOST, macHost)
                     .putInt(KEY_MAC_PORT, macPort)
-                    .putLong(KEY_OUTGOING_COUNTER, 0L)
-                    .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
                     .putString(KEY_LAST_SYNC, "paired, awaiting first sync")
                     .commit();
         } catch (Exception exception) {
@@ -98,8 +109,6 @@ public final class SyncPreferencesStore {
                 .remove(KEY_SECRET_IV)
                 .remove(KEY_MAC_HOST)
                 .remove(KEY_MAC_PORT)
-                .putLong(KEY_OUTGOING_COUNTER, 0L)
-                .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
                 .putString(KEY_LAST_SYNC, "unpaired")
                 .commit();
         try {
@@ -157,6 +166,26 @@ public final class SyncPreferencesStore {
 
     public synchronized void saveLastAcceptedCounter(long counter) {
         preferences.edit().putLong(KEY_LAST_ACCEPTED_COUNTER, counter).commit();
+    }
+
+    /** Highest accepted counter among "ack" frames; falls back to the shared counter of older builds. */
+    public synchronized long getLastAcceptedAckCounter() {
+        return preferences.getLong(KEY_LAST_ACCEPTED_ACK_COUNTER, getLastAcceptedCounter());
+    }
+
+    public synchronized void saveLastAcceptedAckCounter(long counter) {
+        preferences.edit().putLong(KEY_LAST_ACCEPTED_ACK_COUNTER, counter).commit();
+    }
+
+    /** True when the stored state came from the Mac but could not be applied to this phone yet. */
+    public synchronized boolean isApplyPending() {
+        return preferences.getBoolean(KEY_IS_APPLY_PENDING, false);
+    }
+
+    public synchronized void setApplyPending(boolean pending) {
+        if (pending != isApplyPending()) {
+            preferences.edit().putBoolean(KEY_IS_APPLY_PENDING, pending).commit();
+        }
     }
 
     public synchronized boolean isPaused() {

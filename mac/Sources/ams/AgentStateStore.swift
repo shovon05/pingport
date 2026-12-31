@@ -5,7 +5,10 @@ struct PersistedAgentState: Codable, Sendable {
     var isDndOn: Bool
     var stateVersion: Int64
     var outgoingCounter: Int64
+    /// Highest accepted counter among incoming "state" frames.
     var lastAcceptedCounter: Int64
+    /// Highest accepted counter among incoming "ack" frames; nil in files written by older builds.
+    var lastAcceptedAckCounter: Int64?
     var isPaused: Bool
     var isMenuBarEnabled: Bool
     var listenPort: UInt16
@@ -20,6 +23,7 @@ struct PersistedAgentState: Codable, Sendable {
             stateVersion: 0,
             outgoingCounter: 0,
             lastAcceptedCounter: 0,
+            lastAcceptedAckCounter: 0,
             isPaused: false,
             isMenuBarEnabled: false,
             listenPort: ProtocolConstants.defaultMacPort,
@@ -28,6 +32,10 @@ struct PersistedAgentState: Codable, Sendable {
             lastSyncIso: nil,
             lastSyncResult: nil
         )
+    }
+
+    var effectiveLastAcceptedAckCounter: Int64 {
+        lastAcceptedAckCounter ?? lastAcceptedCounter
     }
 
     var syncState: SyncState {

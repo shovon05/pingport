@@ -69,7 +69,7 @@ public final class FrameCodec {
             throw new ProtocolException("Frame is shorter than minimum allowed size");
         }
         if (payloadLength > ProtocolKeys.MAXIMUM_PAYLOAD_BYTES) {
-            throw new ProtocolException("Frame exceeds 512-byte maximum");
+            throw new ProtocolException("Frame exceeds 4096-byte maximum");
         }
     }
 
@@ -80,7 +80,7 @@ public final class FrameCodec {
             throw new ProtocolException("Frame is shorter than minimum allowed size");
         }
         if (frameData.length > ProtocolKeys.MAXIMUM_FRAME_BYTES) {
-            throw new ProtocolException("Frame exceeds 512-byte maximum");
+            throw new ProtocolException("Frame exceeds 4096-byte maximum");
         }
         if (key == null || key.length != ProtocolKeys.DERIVED_KEY_LENGTH) {
             throw new ProtocolException("Key must be 32 bytes");

@@ -25,7 +25,7 @@ public final class ProtocolKeys {
     public static final int AUTHENTICATION_TAG_LENGTH = 16;
     public static final int LENGTH_PREFIX_LENGTH = 2;
     public static final int HEADER_LENGTH = 2; // version (1) + sender (1)
-    public static final int MAXIMUM_FRAME_BYTES = 512;
+    public static final int MAXIMUM_FRAME_BYTES = 4096;
     public static final int MAXIMUM_PAYLOAD_BYTES = MAXIMUM_FRAME_BYTES - LENGTH_PREFIX_LENGTH;
     public static final int MINIMUM_PAYLOAD_BYTES = HEADER_LENGTH + NONCE_LENGTH + AUTHENTICATION_TAG_LENGTH;
     public static final int MINIMUM_FRAME_BYTES = LENGTH_PREFIX_LENGTH + MINIMUM_PAYLOAD_BYTES;
@@ -34,6 +34,7 @@ public final class ProtocolKeys {
     public static final int DEFAULT_PHONE_PORT = 47821;
     public static final String NSD_SERVICE_TYPE = "_ams._tcp";
     public static final int READ_TIMEOUT_MILLISECONDS = 3000;
+    public static final long RECONCILE_COOLDOWN_MILLISECONDS = 3000L;
     public static final String PAIRING_SCHEME = "ams1";
 
     private static final String HMAC_ALGORITHM = "HmacSHA256";

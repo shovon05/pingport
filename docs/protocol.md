@@ -34,8 +34,10 @@ using **HKDF-SHA256** (RFC 5869):
 
 ## 3. Binary Frame Layout
 
-Maximum total wire frame size: **512 bytes** (including the 2-byte length
-prefix).
+Maximum total wire frame size: **4096 bytes** (including the 2-byte length
+prefix). DND `state`/`ack` frames are typically under 120 bytes; the 4 KB cap
+accommodates Android → Mac notification mirroring and inline reply payloads
+while rejecting oversized headers before allocating memory.
 
 | Offset | Size | Field | Description |
 |---|---:|---|---|
@@ -47,13 +49,14 @@ prefix).
 
 - **Additional Authenticated Data (AAD):** the 2 bytes `[version, sender]`.
 - Minimum `length` value: `1 + 1 + 12 + 16 = 30` bytes (32 total wire bytes).
-- Maximum `length` value: `510` bytes (512 total wire bytes).
+- Maximum `length` value: `4094` bytes (4096 total wire bytes).
 - Wrong sender ID for the receiving endpoint (for example, Mac receiving
   `sender = 1`) is rejected.
 
 ## 4. Plaintext JSON Payload
 
-The decrypted payload is UTF-8 JSON with exactly these four fields:
+The decrypted payload is UTF-8 JSON. DND state messages use these exact four
+fields (verified by `testdata/protocol_vectors.json`):
 
 ```json
 {"type":"state","isDndOn":true,"stateVersion":1,"messageCounter":1}
@@ -61,10 +64,25 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
 
 | Field | Type | Rules |
 |---|---|---|
-| `type` | string | `"state"` or `"ack"` only |
-| `isDndOn` | boolean | Current DND status (`true` = on, `false` = off) |
-| `stateVersion` | integer (`int64`) | Logical version; `>= 0` |
+| `type` | string | `"state"`, `"ack"`, `"notificationPosted"`, `"notificationRemoved"`, `"notificationReply"`, or `"notificationDismiss"` |
+| `isDndOn` | boolean | (`state`/`ack`) Current DND status (`true` = on, `false` = off) |
+| `stateVersion` | integer (`int64`) | (`state`/`ack`) Logical version; `>= 0` |
 | `messageCounter` | integer (`int64`) | Strictly increasing per sender; `>= 1` |
+
+Notification mirroring messages (same encryption, AAD, and replay counter):
+
+- Phone → Mac `notificationPosted`:
+  `{"type":"notificationPosted","messageCounter":N,"notificationId":"...","appName":"...","title":"...","text":"...","hasReplyAction":true}`
+- Phone → Mac `notificationRemoved`:
+  `{"type":"notificationRemoved","messageCounter":N,"notificationId":"..."}`
+- Mac → Phone `notificationReply`:
+  `{"type":"notificationReply","messageCounter":N,"notificationId":"...","replyText":"...","attemptId":"..."}`
+- Mac → Phone `notificationDismiss`:
+  `{"type":"notificationDismiss","messageCounter":N,"notificationId":"..."}`
+
+Long notification strings are truncated on Android so the encrypted wire frame
+stays strictly within 4096 bytes. Duplicate `attemptId` values are ignored on
+Android by a bounded 128-entry `ReplyGuard`.
 
 ## 5. Replay Protection
 

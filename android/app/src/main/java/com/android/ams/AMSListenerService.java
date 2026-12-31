@@ -1,13 +1,24 @@
 package com.android.ams;
 
+import android.app.Notification;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.Bundle;
+import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
 import com.android.ams.network.NsdMacResolver;
 import com.android.ams.network.TcpSyncClient;
 import com.android.ams.network.TcpSyncServer;
+import com.android.ams.notifications.ReplyActionSelector;
+import com.android.ams.notifications.ReplyGuard;
 import com.android.ams.protocol.FrameCodec;
 import com.android.ams.protocol.ProtocolKeys;
 import com.android.ams.protocol.ProtocolMessage;
@@ -15,15 +26,32 @@ import com.android.ams.protocol.StateMerger;
 import com.android.ams.storage.SyncPreferencesStore;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Core Android service: hosts the TCP listener, observes DND changes, and sends updates.
+ * Core Android service: hosts the TCP listener, syncs DND, mirrors Android -> Mac notifications,
+ * and handles inline replies and dismissals.
  * Event-driven only: zero polling, zero repeating timers, zero wake locks, zero multicast locks.
  */
 public class AMSListenerService extends NotificationListenerService {
+    private static final int MAX_APP_NAME_LENGTH = 80;
+    private static final int MAX_TITLE_LENGTH = 160;
+    private static final int MAX_TEXT_LENGTH = 600;
+    private static final int MAX_ID_LENGTH = 240;
+
     private static volatile AMSListenerService activeInstance;
+
+    private static final class ReplyTarget {
+        final PendingIntent pendingIntent;
+        final RemoteInput[] remoteInputs;
+
+        ReplyTarget(PendingIntent pendingIntent, RemoteInput[] remoteInputs) {
+            this.pendingIntent = pendingIntent;
+            this.remoteInputs = remoteInputs;
+        }
+    }
 
     private SyncPreferencesStore store;
     private NotificationManager notificationManager;
@@ -32,8 +60,12 @@ public class AMSListenerService extends NotificationListenerService {
     private ExecutorService senderExecutor;
     private ConnectivityManager.NetworkCallback networkCallback;
 
+    private final ConcurrentHashMap<String, ReplyTarget> replyTargets = new ConcurrentHashMap<>();
+    private final ReplyGuard replyGuard = new ReplyGuard();
+
     private final Object echoLock = new Object();
     private Boolean applyingTargetIsDndOn;
+    private long lastAppliedElapsedMs;
 
     public static void triggerImmediateSync(Context context, String reason) {
         AMSListenerService instance = activeInstance;
@@ -66,12 +98,14 @@ public class AMSListenerService extends NotificationListenerService {
         super.onListenerDisconnected();
         unregisterNetworkCallback();
         stopTcpServer();
+        replyTargets.clear();
     }
 
     @Override
     public void onDestroy() {
         unregisterNetworkCallback();
         stopTcpServer();
+        replyTargets.clear();
         if (senderExecutor != null) {
             senderExecutor.shutdownNow();
         }
@@ -85,10 +119,12 @@ public class AMSListenerService extends NotificationListenerService {
     public void onInterruptionFilterChanged(int interruptionFilter) {
         super.onInterruptionFilterChanged(interruptionFilter);
         boolean isDndOn = interruptionFilter != INTERRUPTION_FILTER_ALL;
+        long nowElapsed = SystemClock.elapsedRealtime();
         synchronized (echoLock) {
             if (applyingTargetIsDndOn != null) {
-                if (applyingTargetIsDndOn == isDndOn) {
-                    applyingTargetIsDndOn = null;
+                boolean withinCooldown = (nowElapsed - lastAppliedElapsedMs)
+                        < ProtocolKeys.RECONCILE_COOLDOWN_MILLISECONDS;
+                if (withinCooldown && applyingTargetIsDndOn == isDndOn) {
                     return;
                 }
                 applyingTargetIsDndOn = null;
@@ -99,6 +135,149 @@ public class AMSListenerService extends NotificationListenerService {
         StateMerger.SyncState next = StateMerger.nextUserState(isDndOn, current.getStateVersion());
         store.saveSyncState(next);
         sendCurrentStateAsync("user-change");
+    }
+
+    @Override
+    public void onNotificationPosted(StatusBarNotification statusBarNotification) {
+        super.onNotificationPosted(statusBarNotification);
+        if (statusBarNotification == null || store.isPaused() || !store.isPaired()) {
+            return;
+        }
+        if (getPackageName().equals(statusBarNotification.getPackageName())) {
+            return;
+        }
+        Notification notification = statusBarNotification.getNotification();
+        if (notification == null) {
+            return;
+        }
+        if (statusBarNotification.isOngoing()
+                || (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                || Notification.CATEGORY_SERVICE.equals(notification.category)) {
+            return;
+        }
+
+        Bundle extras = notification.extras;
+        String title = readExtraString(extras, Notification.EXTRA_TITLE);
+        String text = readExtraString(extras, Notification.EXTRA_TEXT);
+        if (text.isEmpty()) {
+            text = readExtraString(extras, Notification.EXTRA_BIG_TEXT);
+        }
+        if (title.isEmpty() && text.isEmpty()) {
+            return;
+        }
+
+        String notificationId = truncate(statusBarNotification.getKey(), MAX_ID_LENGTH);
+        String appName = truncate(resolveAppLabel(statusBarNotification.getPackageName()), MAX_APP_NAME_LENGTH);
+        String safeTitle = truncate(title, MAX_TITLE_LENGTH);
+        String safeText = truncate(text, MAX_TEXT_LENGTH);
+
+        boolean hasReplyAction = cacheReplyTarget(notificationId, notification.actions);
+        sendNotificationMessageAsync(() -> {
+            long counter = store.allocateAndPersistNextOutgoingCounter();
+            return ProtocolMessage.notificationPosted(
+                    counter, notificationId, appName, safeTitle, safeText, hasReplyAction);
+        });
+    }
+
+    @Override
+    public void onNotificationRemoved(StatusBarNotification statusBarNotification) {
+        super.onNotificationRemoved(statusBarNotification);
+        if (statusBarNotification == null) {
+            return;
+        }
+        String notificationId = truncate(statusBarNotification.getKey(), MAX_ID_LENGTH);
+        replyTargets.remove(notificationId);
+        if (store.isPaused() || !store.isPaired()) {
+            return;
+        }
+        sendNotificationMessageAsync(() -> {
+            long counter = store.allocateAndPersistNextOutgoingCounter();
+            return ProtocolMessage.notificationRemoved(counter, notificationId);
+        });
+    }
+
+    private boolean cacheReplyTarget(String notificationId, Notification.Action[] actions) {
+        if (actions == null || actions.length == 0) {
+            replyTargets.remove(notificationId);
+            return false;
+        }
+        int[] remoteInputCounts = new int[actions.length];
+        for (int i = 0; i < actions.length; i++) {
+            Notification.Action action = actions[i];
+            remoteInputCounts[i] = (action != null && action.getRemoteInputs() != null)
+                    ? action.getRemoteInputs().length
+                    : 0;
+        }
+        int replyIndex = ReplyActionSelector.findReplyActionIndex(remoteInputCounts);
+        if (replyIndex < 0) {
+            replyTargets.remove(notificationId);
+            return false;
+        }
+        Notification.Action replyAction = actions[replyIndex];
+        if (replyAction.actionIntent == null || replyAction.getRemoteInputs() == null) {
+            replyTargets.remove(notificationId);
+            return false;
+        }
+        replyTargets.put(notificationId, new ReplyTarget(replyAction.actionIntent, replyAction.getRemoteInputs()));
+        return true;
+    }
+
+    private void handleNotificationReply(ProtocolMessage incoming) {
+        if (!replyGuard.shouldProcess(incoming.getAttemptId())) {
+            return;
+        }
+        ReplyTarget target = replyTargets.get(incoming.getNotificationId());
+        if (target == null || target.remoteInputs.length == 0) {
+            return;
+        }
+        Intent fillInIntent = new Intent();
+        Bundle resultsBundle = new Bundle();
+        for (RemoteInput remoteInput : target.remoteInputs) {
+            resultsBundle.putCharSequence(remoteInput.getResultKey(), incoming.getReplyText());
+        }
+        RemoteInput.addResultsToIntent(target.remoteInputs, fillInIntent, resultsBundle);
+        try {
+            target.pendingIntent.send(this, 0, fillInIntent);
+            store.saveLastSyncText(Instant.now().toString() + " (replied)");
+        } catch (PendingIntent.CanceledException ignored) {
+            replyTargets.remove(incoming.getNotificationId());
+        }
+    }
+
+    private void handleNotificationDismiss(ProtocolMessage incoming) {
+        String notificationId = incoming.getNotificationId();
+        replyTargets.remove(notificationId);
+        try {
+            cancelNotification(notificationId);
+        } catch (SecurityException ignored) {
+            // Notification access may have been revoked.
+        }
+    }
+
+    private String resolveAppLabel(String packageName) {
+        try {
+            PackageManager packageManager = getPackageManager();
+            ApplicationInfo info = packageManager.getApplicationInfo(packageName, 0);
+            CharSequence label = packageManager.getApplicationLabel(info);
+            return label != null ? label.toString() : packageName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return packageName;
+        }
+    }
+
+    private static String readExtraString(Bundle extras, String key) {
+        if (extras == null) {
+            return "";
+        }
+        CharSequence value = extras.getCharSequence(key);
+        return value != null ? value.toString().trim() : "";
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
     private void seedInitialLocalStateIfNeeded() {
@@ -174,18 +353,27 @@ public class AMSListenerService extends NotificationListenerService {
                 store.updateMacHost(remoteHostAddress);
             }
 
-            StateMerger.SyncState current = store.getSyncState();
-            StateMerger.MergeResult merge = StateMerger.merge(
-                    current,
-                    new StateMerger.SyncState(incoming.isDndOn(), incoming.getStateVersion()));
-
-            if (!store.isPaused()) {
-                store.saveSyncState(merge.getState());
-                if (merge.didChangeLocalState()) {
-                    applyLocalDnd(merge.getState().isDndOn());
+            if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_REPLY) {
+                if (!store.isPaused()) {
+                    handleNotificationReply(incoming);
                 }
+            } else if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_DISMISS) {
+                if (!store.isPaused()) {
+                    handleNotificationDismiss(incoming);
+                }
+            } else {
+                StateMerger.SyncState current = store.getSyncState();
+                StateMerger.MergeResult merge = StateMerger.merge(
+                        current,
+                        new StateMerger.SyncState(incoming.isDndOn(), incoming.getStateVersion()));
+                if (!store.isPaused()) {
+                    store.saveSyncState(merge.getState());
+                    if (merge.didChangeLocalState()) {
+                        applyLocalDnd(merge.getState().isDndOn());
+                    }
+                }
+                store.saveLastSyncText(Instant.now().toString() + " (received)");
             }
-            store.saveLastSyncText(Instant.now().toString() + " (received)");
 
             StateMerger.SyncState replyState = store.getSyncState();
             long ackCounter = store.allocateAndPersistNextOutgoingCounter();
@@ -198,6 +386,44 @@ public class AMSListenerService extends NotificationListenerService {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    @FunctionalInterface
+    private interface MessageSupplier {
+        ProtocolMessage create() throws Exception;
+    }
+
+    private void sendNotificationMessageAsync(MessageSupplier messageSupplier) {
+        if (senderExecutor == null || senderExecutor.isShutdown()) {
+            return;
+        }
+        senderExecutor.execute(() -> {
+            try {
+                if (store.isPaused()) {
+                    return;
+                }
+                byte[] secret = store.loadPairingSecret();
+                String macHost = store.getMacHost();
+                if (secret == null || macHost == null || macHost.isEmpty()) {
+                    return;
+                }
+                ProtocolKeys keys = new ProtocolKeys(secret);
+                ProtocolMessage message = messageSupplier.create();
+                byte[] frame = FrameCodec.encode(message, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
+                byte[] ackFrame = exchangeWithNsdFallback(macHost, store.getMacPort(), frame);
+                if (ackFrame == null) {
+                    return;
+                }
+                ProtocolMessage ack = FrameCodec.decode(
+                        ackFrame,
+                        ProtocolKeys.SENDER_MAC,
+                        keys.getMacToPhoneKey(),
+                        store.getLastAcceptedCounter());
+                store.saveLastAcceptedCounter(ack.getMessageCounter());
+            } catch (Exception ignored) {
+                // Notification delivery is best-effort; never crash listener service.
+            }
+        });
     }
 
     private void sendCurrentStateAsync(String reason) {
@@ -229,14 +455,7 @@ public class AMSListenerService extends NotificationListenerService {
                     outgoingCounter);
             byte[] frame = FrameCodec.encode(message, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
 
-            byte[] ackFrame = TcpSyncClient.exchange(macHost, macPort, frame);
-            if (ackFrame == null) {
-                NsdMacResolver.ResolvedEndpoint resolved = NsdMacResolver.resolveOnce(this);
-                if (resolved != null) {
-                    store.updateMacHost(resolved.host);
-                    ackFrame = TcpSyncClient.exchange(resolved.host, resolved.port, frame);
-                }
-            }
+            byte[] ackFrame = exchangeWithNsdFallback(macHost, macPort, frame);
             if (ackFrame == null) {
                 store.saveLastSyncText("send failed (" + reason + ")");
                 return;
@@ -262,12 +481,25 @@ public class AMSListenerService extends NotificationListenerService {
         }
     }
 
+    private byte[] exchangeWithNsdFallback(String macHost, int macPort, byte[] frame) {
+        byte[] ackFrame = TcpSyncClient.exchange(macHost, macPort, frame);
+        if (ackFrame == null) {
+            NsdMacResolver.ResolvedEndpoint resolved = NsdMacResolver.resolveOnce(this);
+            if (resolved != null) {
+                store.updateMacHost(resolved.host);
+                ackFrame = TcpSyncClient.exchange(resolved.host, resolved.port, frame);
+            }
+        }
+        return ackFrame;
+    }
+
     private void applyLocalDnd(boolean turnOn) {
         if (notificationManager == null || !notificationManager.isNotificationPolicyAccessGranted()) {
             return;
         }
         synchronized (echoLock) {
             applyingTargetIsDndOn = turnOn;
+            lastAppliedElapsedMs = SystemClock.elapsedRealtime();
         }
         try {
             int filter = turnOn

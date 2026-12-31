@@ -19,13 +19,18 @@ and one Android phone over direct TCP on the same Wi-Fi.
 
 ## Architecture
 
-- **Mac (`mac/`)**: Swift command-line tool `ams` run by a LaunchAgent.
-  Shortcuts Focus automations call `ams report on|off`, which talks to the
-  agent over a Unix domain socket in a `0700` directory. Incoming changes run
-  `shortcuts run "AMS On"` or `shortcuts run "AMS Off"`.
+- **Mac (`mac/`)**: Swift command-line tool `ams` run by a LaunchAgent inside a
+  tiny background `AMS.app` bundle (`LSUIElement = true`, no Dock icon, so
+  macOS `UserNotifications` popups and inline replies work natively while
+  keeping the exact CLI workflow). Shortcuts Focus automations call
+  `ams report on|off`, which talks to the agent over a Unix domain socket in a
+  `0700` directory. Incoming DND changes run `shortcuts run "AMS On"` or
+  `shortcuts run "AMS Off"` with a 5 s post-Shortcut echo settle window.
 - **Android (`android/`)**: `NotificationListenerService` hosts the TCP
-  listener, DND observer (`onInterruptionFilterChanged`), and sender.
-- **Protocol (`docs/protocol.md`)**: HKDF-SHA256 directional keys, 512-byte max
+  listener, DND observer (`onInterruptionFilterChanged` with a 3 s cooldown),
+  notification forwarder (with `RemoteInput` inline reply and dismiss sync),
+  and sender.
+- **Protocol (`docs/protocol.md`)**: HKDF-SHA256 directional keys, 4096-byte max
   framed AES-256-GCM messages with `[version, sender]` AAD, persistent replay
   counters, and `stateVersion` merge (higher wins, tie = DND on).
 - **Phase 1 Gate App (`gate-android/`)**: throwaway `com.android.ams.gate`

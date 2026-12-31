@@ -137,4 +137,43 @@ final class FrameCodecTests: XCTestCase {
         XCTAssertThrowsError(try PairingString.parse("ams1:\(PairingString.base64UrlEncode(Data([1, 2, 3]))):host:47820"))
         XCTAssertThrowsError(try PairingString.parse("ams1:\(PairingString.base64UrlEncode(secret)):host:99999"))
     }
+
+    func testNotificationMessagesRoundTrip() throws {
+        let keys = try makeKeys()
+        let posted = try ProtocolMessage.notificationPosted(
+            messageCounter: 1,
+            notificationId: "0|com.example.chat|42",
+            appName: "Messages",
+            title: "Alice",
+            text: "Hello \"world\"\nline 2",
+            hasReplyAction: true
+        )
+        let postedFrame = try FrameCodec.encode(message: posted, sender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey)
+        let decodedPosted = try FrameCodec.decode(frameData: postedFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 0)
+        XCTAssertEqual(decodedPosted, posted)
+
+        let reply = try ProtocolMessage.notificationReply(
+            messageCounter: 2,
+            notificationId: "0|com.example.chat|42",
+            replyText: "On my way!",
+            attemptId: "attempt-123"
+        )
+        let replyFrame = try FrameCodec.encode(message: reply, sender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey)
+        let decodedReply = try FrameCodec.decode(frameData: replyFrame, expectedSender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey, lastAcceptedCounter: 0)
+        XCTAssertEqual(decodedReply, reply)
+
+        let removed = try ProtocolMessage.notificationRemoved(messageCounter: 3, notificationId: "0|com.example.chat|42")
+        let removedFrame = try FrameCodec.encode(message: removed, sender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: removedFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 1),
+            removed
+        )
+
+        let dismiss = try ProtocolMessage.notificationDismiss(messageCounter: 4, notificationId: "0|com.example.chat|42")
+        let dismissFrame = try FrameCodec.encode(message: dismiss, sender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: dismissFrame, expectedSender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey, lastAcceptedCounter: 2),
+            dismiss
+        )
+    }
 }

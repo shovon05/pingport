@@ -16,7 +16,7 @@ public enum ProtocolConstants {
     public static let authenticationTagLength = 16
     public static let lengthPrefixLength = 2
     public static let headerLength = 2 // version (1) + sender (1)
-    public static let maximumFrameBytes = 512
+    public static let maximumFrameBytes = 4096
     public static let maximumPayloadBytes = maximumFrameBytes - lengthPrefixLength
     public static let minimumPayloadBytes = headerLength + nonceLength + authenticationTagLength
     public static let minimumFrameBytes = lengthPrefixLength + minimumPayloadBytes
@@ -26,6 +26,8 @@ public enum ProtocolConstants {
     public static let bonjourServiceType = "_ams._tcp"
     public static let readTimeoutSeconds: Int = 3
     public static let pairingWindowSeconds: TimeInterval = 120
+    public static let macEchoSettleSeconds: TimeInterval = 5
+    public static let androidReconcileCooldownMilliseconds: Int64 = 3000
     public static let pairingScheme = "ams1"
 }
 
@@ -48,7 +50,7 @@ public enum ProtocolError: Error, Equatable, CustomStringConvertible {
         case .invalidSecretLength: return "Pairing secret must be 32 bytes"
         case .invalidNonceLength: return "Nonce must be 12 bytes"
         case .frameTooShort: return "Frame is shorter than minimum allowed size"
-        case .frameTooLarge: return "Frame exceeds 512-byte maximum"
+        case .frameTooLarge: return "Frame exceeds 4096-byte maximum"
         case .lengthMismatch: return "Frame length prefix does not match bytes received"
         case .unsupportedVersion(let version): return "Unsupported protocol version: \(version)"
         case .unexpectedSender(let sender): return "Unexpected sender byte: \(sender)"

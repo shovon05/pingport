@@ -46,38 +46,63 @@ public enum StateMerger {
     }
 }
 
-/// Suppresses echoed Shortcuts automation reports that match the state currently being applied.
-/// A report differing from the state being applied is treated as a real user action.
+/// Suppresses echoed Shortcuts automation reports while a Shortcut is running or during
+/// the post-exit settle window (adapted from vmd1/gossip, Apache-2.0).
+/// A report differing from the state being applied immediately overrides as a real user action.
 public final class EchoFilter: @unchecked Sendable {
     private let lock = NSLock()
-    private var stateBeingApplied: Bool?
+    private let settleSeconds: TimeInterval
+    private var shortcutsInFlight: Int = 0
+    private var lastAppliedTarget: Bool?
+    private var lastFinishedUptime: TimeInterval?
 
-    public init() {}
+    public init(settleSeconds: TimeInterval = ProtocolConstants.macEchoSettleSeconds) {
+        self.settleSeconds = settleSeconds
+    }
 
     public func beginApplying(targetIsDndOn: Bool) {
         lock.lock()
-        stateBeingApplied = targetIsDndOn
+        shortcutsInFlight += 1
+        lastAppliedTarget = targetIsDndOn
         lock.unlock()
     }
 
-    public func endApplying() {
+    public func endApplying(nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lock.lock()
-        stateBeingApplied = nil
+        shortcutsInFlight = max(0, shortcutsInFlight - 1)
+        lastFinishedUptime = nowUptime
         lock.unlock()
     }
 
     /// Returns true if the report should be ignored as an echo of our own Shortcut run.
-    public func shouldIgnoreReport(reportedIsDndOn: Bool) -> Bool {
+    public func shouldIgnoreReport(
+        reportedIsDndOn: Bool,
+        nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let target = stateBeingApplied else {
+        guard let target = lastAppliedTarget else {
+            return false
+        }
+        let withinSettleWindow: Bool
+        if shortcutsInFlight > 0 {
+            withinSettleWindow = true
+        } else if let finished = lastFinishedUptime {
+            withinSettleWindow = (nowUptime - finished) < settleSeconds
+        } else {
+            withinSettleWindow = false
+        }
+        guard withinSettleWindow else {
+            lastAppliedTarget = nil
+            lastFinishedUptime = nil
             return false
         }
         if reportedIsDndOn == target {
             return true
         }
-        // User changed DND to the opposite state while we were applying.
-        stateBeingApplied = nil
+        // User changed DND to the opposite state; cancel echo suppression.
+        lastAppliedTarget = nil
+        lastFinishedUptime = nil
         return false
     }
 }

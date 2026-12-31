@@ -23,7 +23,8 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("Network"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("UserNotifications")
             ]
         ),
         .testTarget(

@@ -4,6 +4,7 @@ set -euo pipefail
 REPO="${AMS_REPO:-shovon05/ams}"
 VERSION="${1:-latest}"
 INSTALL_DIR="${HOME}/.local/bin"
+APP_BUNDLE="${HOME}/Applications/AMS.app"
 BINARY_NAME="ams"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
@@ -37,9 +38,40 @@ if [[ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]]; then
   exit 1
 fi
 
-mkdir -p "${INSTALL_DIR}"
-install -m 0755 "${TMP_DIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
+# Package into a minimal LSUIElement .app bundle (no Dock icon) so macOS
+# UserNotifications popups and inline replies work natively.
+mkdir -p "${APP_BUNDLE}/Contents/MacOS"
+install -m 0755 "${TMP_DIR}/${BINARY_NAME}" "${APP_BUNDLE}/Contents/MacOS/${BINARY_NAME}"
+cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>ams</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.mac.ams</string>
+    <key>CFBundleName</key>
+    <string>AMS</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSUserNotificationAlertStyle</key>
+    <string>banner</string>
+</dict>
+</plist>
+EOF
 
-# Ad-hoc signed binary (not notarized; no Apple Developer account used).
-echo "Installed ${INSTALL_DIR}/${BINARY_NAME} (checksum verified)."
+# Ad-hoc signed bundle (not notarized; no Apple Developer account used).
+codesign --force --deep --sign - "${APP_BUNDLE}"
+
+mkdir -p "${INSTALL_DIR}"
+ln -sf "${APP_BUNDLE}/Contents/MacOS/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
+
+echo "Installed ${APP_BUNDLE} and linked ${INSTALL_DIR}/${BINARY_NAME} (checksum verified)."
 "${INSTALL_DIR}/${BINARY_NAME}" install

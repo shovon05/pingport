@@ -32,12 +32,24 @@ final class StateMergerTests: XCTestCase {
         XCTAssertFalse(secondResult.didChangeLocalState)
     }
 
-    func testEchoFilterIgnoresMatchingAndAcceptsOpposite() {
-        let echoFilter = EchoFilter()
+    func testEchoFilterIgnoresMatchingDuringRunAndSettleWindow() {
+        let echoFilter = EchoFilter(settleSeconds: 5)
         echoFilter.beginApplying(targetIsDndOn: true)
-        XCTAssertTrue(echoFilter.shouldIgnoreReport(reportedIsDndOn: true))
-        // Opposite report is a real user change and clears echo suppression
-        XCTAssertFalse(echoFilter.shouldIgnoreReport(reportedIsDndOn: false))
-        XCTAssertFalse(echoFilter.shouldIgnoreReport(reportedIsDndOn: true))
+        XCTAssertTrue(echoFilter.shouldIgnoreReport(reportedIsDndOn: true, nowUptime: 100))
+
+        // After Shortcut exits, matching report inside 5 s settle window is still ignored.
+        echoFilter.endApplying(nowUptime: 100)
+        XCTAssertTrue(echoFilter.shouldIgnoreReport(reportedIsDndOn: true, nowUptime: 104.9))
+
+        // After settle window expires, report is accepted as a real user action.
+        XCTAssertFalse(echoFilter.shouldIgnoreReport(reportedIsDndOn: true, nowUptime: 105.1))
+    }
+
+    func testEchoFilterAcceptsOppositeReportImmediately() {
+        let echoFilter = EchoFilter(settleSeconds: 5)
+        echoFilter.beginApplying(targetIsDndOn: true)
+        echoFilter.endApplying(nowUptime: 200)
+        XCTAssertFalse(echoFilter.shouldIgnoreReport(reportedIsDndOn: false, nowUptime: 201))
+        XCTAssertFalse(echoFilter.shouldIgnoreReport(reportedIsDndOn: true, nowUptime: 202))
     }
 }

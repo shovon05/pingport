@@ -4,6 +4,10 @@ Copyright 2026 shovon05
 This project is licensed under the Apache License, Version 2.0.
 See LICENSE for the license terms.
 
-This is a clean-room implementation written from the protocol specification in
-docs/protocol.md. No code was copied from shovon05/dndSync or
-behnamazimi/mac-android-focus-sync.
+No code was copied from shovon05/dndSync or behnamazimi/mac-android-focus-sync.
+
+Selected design patterns and ideas were adapted from vmd1/gossip
+(https://github.com/vmd1/gossip, licensed under the Apache License, Version 2.0):
+- Post-Shortcut echo settle window (5 s) and Android DND cooldown (3 s)
+- Android -> Mac notification mirroring with RemoteInput reply action selection
+- Bounded duplicate-reply guard (attemptId deduplication)

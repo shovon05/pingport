@@ -7,6 +7,7 @@ final class SyncAgent: @unchecked Sendable {
     private let stateStore = AgentStateStore()
     private let shortcutRunner = ShortcutRunner()
     private let bonjourAdvertiser = BonjourAdvertiser()
+    private var notificationMirrorManager: NotificationMirrorManager?
     private var tcpServer: TcpSyncServer?
     private var controlServer: UnixControlSocketServer?
     private var eventMonitor: SystemEventMonitor?
@@ -20,6 +21,17 @@ final class SyncAgent: @unchecked Sendable {
     func runForever() throws {
         try AgentPaths.ensurePrivateDirectories()
         let initialState = stateStore.snapshot()
+
+        let mirrorManager = NotificationMirrorManager(
+            onReply: { [weak self] notificationId, replyText in
+                self?.sendNotificationReply(notificationId: notificationId, replyText: replyText)
+            },
+            onDismiss: { [weak self] notificationId in
+                self?.sendNotificationDismiss(notificationId: notificationId)
+            }
+        )
+        mirrorManager.start()
+        notificationMirrorManager = mirrorManager
 
         let tcp = TcpSyncServer(port: initialState.listenPort) { [weak self] frameData, remoteIp in
             self?.handleIncomingFrame(frameData, remoteIp: remoteIp)
@@ -234,37 +246,86 @@ final class SyncAgent: @unchecked Sendable {
         let responseCounter: Int64
         let responseState: SyncState
 
-        do {
-            let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
-                state.lastAcceptedCounter = message.messageCounter
-                if !remoteIp.isEmpty {
-                    state.peerHost = remoteIp
+        switch message.type {
+        case .notificationPosted:
+            do {
+                let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
+                    state.lastAcceptedCounter = message.messageCounter
+                    if !remoteIp.isEmpty {
+                        state.peerHost = remoteIp
+                    }
+                    state.outgoingCounter += 1
+                    return (state.outgoingCounter, state.syncState, state.isPaused)
                 }
-                let merge = StateMerger.merge(
-                    current: state.syncState,
-                    incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
-                )
-                let applyTarget: Bool?
-                if !state.isPaused && merge.didChangeLocalState {
-                    state.isDndOn = merge.state.isDndOn
-                    state.stateVersion = merge.state.stateVersion
-                    applyTarget = merge.state.isDndOn
-                } else if !state.isPaused {
-                    state.stateVersion = merge.state.stateVersion
-                    applyTarget = nil
-                } else {
-                    applyTarget = nil
+                responseCounter = result.0
+                responseState = result.1
+                if !result.2, let notificationId = message.notificationId {
+                    notificationMirrorManager?.showNotification(
+                        notificationId: notificationId,
+                        appName: message.appName ?? "",
+                        title: message.title ?? "",
+                        text: message.text ?? "",
+                        hasReplyAction: message.hasReplyAction ?? false
+                    )
                 }
-                state.outgoingCounter += 1
-                state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
-                state.lastSyncResult = "received \(message.type.rawValue)"
-                return (applyTarget, state.outgoingCounter, state.syncState)
+                shouldApplyDnd = nil
+            } catch {
+                return nil
             }
-            shouldApplyDnd = result.0
-            responseCounter = result.1
-            responseState = result.2
-        } catch {
-            return nil
+
+        case .notificationRemoved:
+            do {
+                let result = try stateStore.update { state -> (Int64, SyncState) in
+                    state.lastAcceptedCounter = message.messageCounter
+                    if !remoteIp.isEmpty {
+                        state.peerHost = remoteIp
+                    }
+                    state.outgoingCounter += 1
+                    return (state.outgoingCounter, state.syncState)
+                }
+                responseCounter = result.0
+                responseState = result.1
+                if let notificationId = message.notificationId {
+                    notificationMirrorManager?.removeNotification(notificationId: notificationId)
+                }
+                shouldApplyDnd = nil
+            } catch {
+                return nil
+            }
+
+        default:
+            do {
+                let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
+                    state.lastAcceptedCounter = message.messageCounter
+                    if !remoteIp.isEmpty {
+                        state.peerHost = remoteIp
+                    }
+                    let merge = StateMerger.merge(
+                        current: state.syncState,
+                        incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
+                    )
+                    let applyTarget: Bool?
+                    if !state.isPaused && merge.didChangeLocalState {
+                        state.isDndOn = merge.state.isDndOn
+                        state.stateVersion = merge.state.stateVersion
+                        applyTarget = merge.state.isDndOn
+                    } else if !state.isPaused {
+                        state.stateVersion = merge.state.stateVersion
+                        applyTarget = nil
+                    } else {
+                        applyTarget = nil
+                    }
+                    state.outgoingCounter += 1
+                    state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
+                    state.lastSyncResult = "received \(message.type.rawValue)"
+                    return (applyTarget, state.outgoingCounter, state.syncState)
+                }
+                shouldApplyDnd = result.0
+                responseCounter = result.1
+                responseState = result.2
+            } catch {
+                return nil
+            }
         }
 
         if let shouldApplyDnd {
@@ -285,6 +346,66 @@ final class SyncAgent: @unchecked Sendable {
             sender: ProtocolConstants.senderMac,
             key: keys.macToPhoneSymmetricKey
         )
+    }
+
+    private func sendNotificationReply(notificationId: String, replyText: String) {
+        sendNotificationAction { counter in
+            try ProtocolMessage.notificationReply(
+                messageCounter: counter,
+                notificationId: notificationId,
+                replyText: replyText,
+                attemptId: UUID().uuidString
+            )
+        }
+    }
+
+    private func sendNotificationDismiss(notificationId: String) {
+        sendNotificationAction { counter in
+            try ProtocolMessage.notificationDismiss(
+                messageCounter: counter,
+                notificationId: notificationId
+            )
+        }
+    }
+
+    private func sendNotificationAction(_ builder: @escaping @Sendable (Int64) throws -> ProtocolMessage) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            let snapshot = self.stateStore.snapshot()
+            guard !snapshot.isPaused,
+                  let peerHost = snapshot.peerHost, !peerHost.isEmpty,
+                  let secret = KeychainSecretStore.loadSecret(),
+                  let keys = try? ProtocolKeys(pairingSecret: secret) else {
+                return
+            }
+            guard let counter = try? self.stateStore.update({ state -> Int64 in
+                state.outgoingCounter += 1
+                return state.outgoingCounter
+            }),
+            let message = try? builder(counter),
+            let frame = try? FrameCodec.encode(
+                message: message,
+                sender: ProtocolConstants.senderMac,
+                key: keys.macToPhoneSymmetricKey
+            ),
+            let ackFrame = TcpSyncClient.exchange(
+                host: peerHost,
+                port: snapshot.peerPort,
+                outgoingFrame: frame
+            ) else {
+                return
+            }
+            let latest = self.stateStore.snapshot()
+            guard let ack = try? FrameCodec.decode(
+                frameData: ackFrame,
+                expectedSender: ProtocolConstants.senderPhone,
+                key: keys.phoneToMacSymmetricKey,
+                lastAcceptedCounter: latest.lastAcceptedCounter
+            ) else {
+                return
+            }
+            try? self.stateStore.update { $0.lastAcceptedCounter = ack.messageCounter }
+        }
     }
 
     private func sendCurrentStateToPeer(reason: String) {

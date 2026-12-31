@@ -51,8 +51,11 @@ if curl -fsSL "${BASE_URL}/PingPort.icns" -o "${TMP_DIR}/PingPort.icns" 2>/dev/n
   fi
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ "${ICON_INSTALLED}" == "false" && -f "${SCRIPT_DIR}/mac/Resources/PingPort.icns" ]]; then
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+if [[ "${ICON_INSTALLED}" == "false" && -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/mac/Resources/PingPort.icns" ]]; then
   install -m 0644 "${SCRIPT_DIR}/mac/Resources/PingPort.icns" "${APP_BUNDLE}/Contents/Resources/PingPort.icns"
 fi
 
@@ -74,9 +77,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.2.1</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

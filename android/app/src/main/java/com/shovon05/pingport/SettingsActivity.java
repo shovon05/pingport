@@ -580,6 +580,10 @@ public class SettingsActivity extends Activity {
                     summaryText.setText((cachedApps.size() - remainingBlocked) + " of " + cachedApps.size() + " apps forwarded");
                     allowAllBtn.setEnabled(remainingBlocked > 0);
                     allowAllBtn.setAlpha(remainingBlocked == 0 ? 0.4f : 1f);
+                    Toast.makeText(
+                            this,
+                            isChecked ? (app.label + " forwarded to Mac") : (app.label + " muted on Mac"),
+                            Toast.LENGTH_SHORT).show();
                 });
                 row.addView(toggle);
                 listContainer.addView(row);
@@ -650,7 +654,17 @@ public class SettingsActivity extends Activity {
                     if (enabled) {
                         PingPortListenerService.triggerSendActiveSnapshot();
                     }
+                    renderCurrentPage();
                 },
+                true);
+
+        int blocked = forwardSettings.getBlockedCount();
+        addMenuRow(card,
+                "Choose forwarded apps",
+                blocked == 0
+                        ? "All apps are forwarded (tap to mute Telegram, WhatsApp, etc.)"
+                        : blocked + " app(s) muted on Mac — tap to change",
+                () -> navigateTo(Page.FORWARDED_APPS),
                 true);
 
         addSwitchRow(card,
@@ -667,7 +681,7 @@ public class SettingsActivity extends Activity {
         addCardToSubPage(card, 0);
 
         TextView note = createCaption(
-                "Changes here apply only to this phone. Your Mac keeps its own switches.");
+                "Changes here apply only to this phone. Turning an app off stops its notifications from reaching your Mac immediately — useful for apps you already use on Mac (like Telegram).");
         note.setPadding(dp(4), dp(10), dp(4), 0);
         subPageContainer.addView(note);
     }

@@ -9,102 +9,114 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 
 ## Features
 
-- **Android-to-macOS notification relay:** mirrors Android status-bar notifications (skipping ongoing, group-summary, and own-app items) as native macOS `UserNotifications` banners.
-- **Inline replies & dismiss sync:** reply directly from macOS notification banners using Android `RemoteInput` (with a bounded duplicate-reply guard), and dismiss notifications in sync with `.customDismissAction`.
-- **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on), a 5 s Mac post-Shortcut echo settle window, and a 3 s Android cooldown.
-- **Local Wi-Fi only:** direct short-lived TCP connections (connect → 1 encrypted frame → 1 ack → close). No cloud relay, no accounts, no analytics, no Firebase.
-- **End-to-end encrypted:** HKDF-SHA256 directional keys, AES-256-GCM frames with `[version, sender]` AAD, 4096-byte max frame size, persistent replay counters, and a 2-minute pairing window.
-- **Event-driven & lightweight:** zero polling, zero repeating timers, zero wake locks, and zero held multicast locks.
-
-## Architecture
-
-- **Mac (`mac/`):** Swift CLI executable (`pingport`) run by a LaunchAgent (`com.shovon05.pingport`) inside a minimal background `PingPort.app` bundle (`LSUIElement = true`, no Dock icon, with `PingPort.icns`) so macOS `UserNotifications` popups and inline replies work natively. Shortcuts Focus automations call `pingport report on|off` over a `0600` Unix domain socket inside a `0700` directory. Optional menu bar item: `pingport menubar on|off` (off by default).
-- **Android (`android/`):** Plain Java & Android Views (`minSdk 34`, `targetSdk 34`, `com.shovon05.pingport`). `PingPortListenerService` hosts the TCP server, observes DND changes, mirrors notifications, handles `RemoteInput` replies, and sends updates. Quick Settings tile pauses/resumes sync only. App drawer icon uses a disabled-by-default `.LauncherAlias`.
-- **Protocol (`docs/protocol.md`):** Pairing prefix `pingport1:` (accepts legacy `ams1:` for backward compatibility), HKDF-SHA256 salt `ams-v1` (preserved for v1 wire compatibility), Bonjour/NSD `_pingport._tcp` with no secrets in TXT records.
-- **Phase 1 Gate App (`gate-android/`):** Throwaway `com.shovon05.pingport.gate` app to verify HyperOS behavior before daily use.
+- **Rich Android-to-macOS notification relay:** mirrors Android notifications as native macOS `UserNotifications` banners with app icons, conversation avatars, big pictures (bounded JPEG), live `progress` / `timer` / `call` status, up to 3 notification **Action Buttons**, and up to 3 **Smart Replies**.
+- **Inline reply & dismiss sync:** reply directly from macOS notification banners using Android `RemoteInput` (with bounded `attemptId` deduplication for both replies and actions), and dismiss notifications in sync.
+- **One-time login code (OTP) copy:** detects keyword-gated 4–8 digit login codes on-device (never auto-pasted) and offers a **Copy code** button that marks the pasteboard item as concealed (`org.nspasteboard.ConcealedType`).
+- **Per-app notification filter (no double notifications):** mute specific Android apps (such as Telegram or WhatsApp if already installed on your Mac) from **Home → Forwarded apps**, **Settings → Notifications → Forwarded apps**, or **Settings → Features → Choose forwarded apps**.
+- **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on), a 5 s Mac echo settle window, and a 3 s Android cooldown.
+- **Per-device feature toggles:** switch **Notification mirroring** and **Do Not Disturb sync** independently on Mac and Android.
+- **Zero-Terminal Focus reporting on Mac:** Shortcuts automations simply open `pingport://dnd?state=on` and `pingport://dnd?state=off` (optional CLI `pingport report on|off` remains available).
+- **Native UIs:** tabbed SwiftUI Mac app (**Status**, **DND Setup**, **Pairing**) with always-visible menu bar icon, and Day/Night multi-page native Android Views app with HyperOS/POCO battery health guidance and an in-memory **Sent to Mac** log (titles only, zero disk/logcat persistence).
+- **Event-driven & lightweight:** zero polling, zero repeating timers, zero wake locks, zero held multicast locks.
+- **Local Wi-Fi only & E2E encrypted:** short-lived TCP connections with HKDF-SHA256 directional keys, AES-256-GCM frames with `[version, sender]` AAD, 65502-byte max frame size, persistent replay counters, and a 2-minute pairing window. No cloud, no accounts, no analytics, no Firebase.
 
 ## Requirements
 
-- **macOS:** macOS 26+ (Apple Silicon), Shortcuts.app, optional Xcode for `swift test` locally.
-- **Android:** Android 14+ (`minSdk 34`, `targetSdk 34`). Release APK signing requires JDK 17/21 and Android SDK 34.
+- **macOS:** Apple Silicon (`arm64`, e.g. M1–M4), macOS 26+.
+- **Android:** `arm64-v8a`, Android 14+ (`minSdk 34`, `targetSdk 34`, tested target: POCO F6 HyperOS).
 - Both devices on the same Wi-Fi network.
 
-## macOS Setup
+## Installation Guide
 
-1. Create two Shortcuts in **Shortcuts.app**:
-   - `PingPort On` — Set Focus: **Do Not Disturb** → **On**
-   - `PingPort Off` — Set Focus: **Do Not Disturb** → **Off**
-2. Create two Focus automations set to **Run Immediately**:
-   - Do Not Disturb turned **On** → Run Shell Script: `~/.local/bin/pingport report on`
-   - Do Not Disturb turned **Off** → Run Shell Script: `~/.local/bin/pingport report off`
-3. Install PingPort:
+### macOS (Apple Silicon / M4)
+
+**Recommended (DMG installer):**
+1. Download `PingPort-macOS-arm64.dmg` from the [latest release](https://github.com/shovon05/pingport/releases/latest).
+2. Open the DMG and drag **PingPort.app** into **Applications**.
+3. Open **PingPort.app**. Because release binaries are **ad-hoc signed, not notarized**, if macOS blocks first launch run:
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/install.sh | bash
+   xattr -cr /Applications/PingPort.app
    ```
-   Or build from source:
-   ```sh
-   cd mac && swift build -c release --arch arm64
-   ./scripts/build-app-bundle.sh .build/arm64-apple-macosx/release/pingport ~/Applications/PingPort.app
-   mkdir -p ~/.local/bin
-   ln -sf ~/Applications/PingPort.app/Contents/MacOS/pingport ~/.local/bin/pingport
-   pingport install
-   ```
-4. Allow **Notifications** for **PingPort** in macOS System Settings when prompted.
+   or allow it under **System Settings → Privacy & Security → Open Anyway**.
+4. Inside **PingPort.app**:
+   - Allow **Notifications** in the **Status** tab.
+   - Open the **DND Setup** tab and create:
+     - Two Focus automations (**Run Immediately**, no Terminal script needed):
+       - Focus turned **On** → Open URL: `pingport://dnd?state=on`
+       - Focus turned **Off** → Open URL: `pingport://dnd?state=off`
+     - Two Shortcuts:
+       - `PingPort On` — **Set Focus → Do Not Disturb → On**
+       - `PingPort Off` — **Set Focus → Do Not Disturb → Off**
+   - Open the **Pairing** tab to show a 2-minute QR code.
 
-> macOS release binaries are **ad-hoc signed, not notarized** (no Apple Developer account is used). `install.sh` verifies SHA-256 checksums before installing.
+**Alternative (CLI installer script with SHA-256 verification):**
+```sh
+curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/install.sh | bash
+```
 
-## Android Setup
+### Android (POCO F6 / `arm64-v8a`)
 
-1. Install the signed `pingport-android.apk` release asset (or build `android/` with Android Studio / Gradle).
-2. Add the **PingPort** Quick Settings tile (tap pauses/resumes sync; long-press opens Settings).
-3. In Settings, grant **Notification Access** and **Do Not Disturb policy access**.
+1. Download and install `pingport-android-arm64-v8a.apk` from the [latest release](https://github.com/shovon05/pingport/releases/latest).
+2. Open **PingPort** and grant **Notification access** (on Android 14+/HyperOS this also enables Modes/DND access automatically).
+3. Under **Settings → Permissions & battery**, set Battery saver to **No restrictions** and enable **Autostart** on HyperOS/POCO devices so sync stays active with the screen off and after reboot.
 4. Optionally enable **Show in app drawer** (uses a disabled-by-default `activity-alias`).
+5. Under **Settings → Devices & pairing**, tap **Scan QR code from Mac** (Google code scanner; zero `CAMERA` permission) or paste the `pingport1:...` code.
 
-## Pairing
+## Muting Specific Apps (Avoid Double Notifications)
 
-1. On Mac, run:
-   ```sh
-   pingport pair
-   ```
-   A QR code and `pingport1:...` string are printed. The pairing window stays open for **2 minutes**.
-2. On Android Settings, tap **Scan pairing QR code** (Google code scanner; zero `CAMERA` permission) or paste the `pingport1:...` string (legacy `ams1:...` strings are also accepted for backward compatibility).
-3. The first valid encrypted message completes pairing.
+If you already have Telegram, WhatsApp, or another app installed on your Mac:
+
+1. Open **PingPort** on Android.
+2. Go to **Home → Forwarded apps**, **Settings → Notifications → Forwarded apps**, or **Settings → Features → Choose forwarded apps**.
+3. Search for the app (e.g. **Telegram**) and toggle it **Off**.
+
+Blocked package names are stored locally on your phone only and take effect immediately.
+
+## Uninstallation Guide (macOS — Complete Clean Removal)
+
+To remove PingPort completely — leaving no app bundle, LaunchAgent, CLI links, logs, state, Unix socket, Keychain secret, caches, preferences, URL-scheme registration, TCC permissions, or legacy AMS leftovers — paste and run this single command in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/uninstall.sh | bash
+```
+
+What [uninstall.sh](uninstall.sh) removes safely (touching only `com.shovon05.pingport` and legacy `com.mac.ams`):
+- Stops and removes LaunchAgents (`com.shovon05.pingport`, `com.mac.ams`) and running `PingPort.app` / `pingport` processes.
+- Unregisters `PingPort.app` and the `pingport://` URL scheme via `lsregister -u`.
+- Resets all macOS TCC special permissions via `tccutil reset All` for `com.shovon05.pingport` and `com.mac.ams`.
+- Deletes `/Applications/PingPort.app`, `~/Applications/PingPort.app`, `~/.local/bin/pingport`, `/opt/homebrew/bin/pingport`, `/usr/local/bin/pingport`, and any `~/.local/bin/ams` symlink pointing to PingPort/AMS.
+- Deletes `~/.local/share/pingport` and `~/.local/share/ams` (`state.json`, `agent.log`, `run/control.sock`).
+- Deletes Keychain `pairing-secret` entries for `com.shovon05.pingport` and `com.mac.ams`.
+- Deletes Preferences, Caches, Saved Application State, HTTPStorages, WebKit data, Application Support, Application Scripts, Containers, Logs, DiagnosticReports, and `$TMPDIR/PingPort*` files, then refreshes `cfprefsd`.
+
+macOS protects two user-owned items from shell scripts, so remove them manually if you want a spotless slate:
+1. **Shortcuts app:** delete `"PingPort On"`, `"PingPort Off"`, and the two Focus automations.
+2. **System Settings → Notifications:** if PingPort still appears in the list, it clears after logout/reboot.
 
 ## CLI Commands (macOS)
 
-`pingport install` · `pingport uninstall` · `pingport pair` · `pingport unpair` · `pingport status` · `pingport report on|off` · `pingport pause` · `pingport resume` · `pingport menubar on|off` · `pingport logs`
+`pingport open` · `pingport install` · `pingport uninstall` · `pingport pair` · `pingport unpair` · `pingport status` · `pingport report on|off` · `pingport pause` · `pingport resume` · `pingport menubar on|off` · `pingport logs`
 
 ## Security & Privacy
 
-- Only three Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_NOTIFICATION_POLICY`.
-- `android:allowBackup="false"`, secrets encrypted in Android Keystore and macOS Keychain.
-- Unauthenticated, malformed, oversized (`>4096` bytes), wrong-version, wrong-sender, or replayed frames close silently with no state change.
+- Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_NOTIFICATION_POLICY`, and `POST_NOTIFICATIONS` (used only for the optional local **Send Test Notification** button). No `CAMERA` or `QUERY_ALL_PACKAGES` permission.
+- `android:allowBackup="false"`, secrets stored in Android Keystore and macOS Keychain.
+- Unauthenticated, malformed, oversized (`>65502` bytes), wrong-version, wrong-sender, or replayed frames close silently with no state change.
 - No network data is ever executed by a shell.
 - No pairing secrets or tokens are written to logs or Bonjour/NSD records.
-
-## Troubleshooting
-
-- **Notifications do not pop up on Mac:** make sure the LaunchAgent runs `~/Applications/PingPort.app/Contents/MacOS/pingport run` (not a bare unbundled binary) and that PingPort is allowed in System Settings → Notifications.
-- **Port conflict after upgrading from AMS:** unload the legacy `com.mac.ams` LaunchAgent as described in [Migration from AMS](docs/migration-from-ams.md).
-- **DND echoes or loops:** confirm Shortcuts automations are set to **Run Immediately** and named `PingPort On` / `PingPort Off`.
-- **Android Local Network / NSD issues:** ensure both devices are on the same Wi-Fi subnet without AP isolation.
 
 ## Build & Test
 
 ```sh
-# macOS
+# macOS (arm64)
 cd mac && swift test && swift build -c release --arch arm64
 
-# Android
+# Android (arm64-v8a)
 cd android && gradle testDebugUnitTest assembleDebug
 
 # Phase 1 gate app
 cd gate-android && gradle assembleDebug
 ```
-
-## Migration from AMS
-
-See [docs/migration-from-ams.md](docs/migration-from-ams.md) for non-destructive macOS migration steps, the `com.android.ams` → `com.shovon05.pingport` Android app-identity change, Shortcuts updates, and temporary `ams` CLI alias details.
 
 ## Docs
 
@@ -114,6 +126,6 @@ See [docs/migration-from-ams.md](docs/migration-from-ams.md) for non-destructive
 - [Power Measurements](docs/power.md)
 - [Brand Kit](branding/PingPort-brand-kit/README.md)
 
-## License
+## License & Attribution
 
-Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Selected notification mirroring and DND sync design patterns were adapted from [vmd1/gossip](https://github.com/vmd1/gossip) (Apache-2.0).

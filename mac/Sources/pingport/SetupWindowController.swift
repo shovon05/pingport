@@ -369,7 +369,7 @@ private struct SetupWindowView: View {
                 .padding(.top, 4)
             }
 
-            Text("PingPort 1.2.0 (arm64 · Apple Silicon)")
+            Text("PingPort 1.2.1 (arm64 · Apple Silicon)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .center)

@@ -72,6 +72,10 @@ final class TcpSyncServer: @unchecked Sendable {
             }
             if client < 0 {
                 if isStopped { break }
+                if errno != EINTR {
+                    // Prevent CPU spin if accept() fails persistently.
+                    usleep(50_000)
+                }
                 continue
             }
             handleSingleConnection(descriptor: client, peerAddress: peerAddress)
@@ -80,7 +84,7 @@ final class TcpSyncServer: @unchecked Sendable {
 
     private func handleSingleConnection(descriptor: Int32, peerAddress: sockaddr_storage) {
         defer { close(descriptor) }
-        TcpSocketIO.applyTimeouts(descriptor: descriptor, seconds: ProtocolConstants.readTimeoutSeconds)
+        TcpSocketIO.applyOptions(descriptor: descriptor, receiveTimeoutSeconds: 1)
         guard let frameData = TcpSocketIO.readOneFrame(descriptor: descriptor) else {
             // Silent close on malformed, oversized, or timed-out input.
             return
@@ -109,7 +113,10 @@ enum TcpSyncClient {
         while let current = candidate {
             let descriptor = socket(current.pointee.ai_family, current.pointee.ai_socktype, current.pointee.ai_protocol)
             if descriptor >= 0 {
-                TcpSocketIO.applyTimeouts(descriptor: descriptor, seconds: ProtocolConstants.readTimeoutSeconds)
+                TcpSocketIO.applyOptions(
+                    descriptor: descriptor,
+                    receiveTimeoutSeconds: ProtocolConstants.readTimeoutSeconds
+                )
                 if connect(descriptor, current.pointee.ai_addr, current.pointee.ai_addrlen) == 0 {
                     defer { close(descriptor) }
                     guard TcpSocketIO.writeAll(descriptor: descriptor, data: outgoingFrame) else {
@@ -126,12 +133,15 @@ enum TcpSyncClient {
 }
 
 enum TcpSocketIO {
-    static func applyTimeouts(descriptor: Int32, seconds: Int) {
-        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
-        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    static func applyOptions(descriptor: Int32, receiveTimeoutSeconds: Int) {
+        var receiveTimeout = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
+        var sendTimeout = timeval(tv_sec: ProtocolConstants.readTimeoutSeconds, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
         var noSigPipe: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var noDelay: Int32 = 1
+        setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
     }
 
     static func readOneFrame(descriptor: Int32) -> Data? {
@@ -142,6 +152,8 @@ enum TcpSocketIO {
         guard (try? FrameCodec.validatePayloadLengthPrefix(payloadLength)) != nil else {
             return nil
         }
+        // Allow full read timeout once a valid length prefix arrives.
+        applyOptions(descriptor: descriptor, receiveTimeoutSeconds: ProtocolConstants.readTimeoutSeconds)
         guard let payload = readFully(descriptor: descriptor, count: payloadLength) else {
             return nil
         }

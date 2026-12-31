@@ -65,4 +65,16 @@ public class NotificationSupportTest {
                 dismiss,
                 FrameCodec.decode(dismissFrame, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), 2L));
     }
+
+    @Test
+    public void sentNotificationLogCapsEntriesAndClampsTitle() {
+        SentNotificationLog.clear();
+        for (int i = 0; i < SentNotificationLog.MAX_ENTRIES + 5; i++) {
+            SentNotificationLog.record("ChatApp", "Title " + i + "\nline2", "Sent");
+        }
+        assertEquals(SentNotificationLog.MAX_ENTRIES, SentNotificationLog.snapshot().size());
+        assertFalse(SentNotificationLog.snapshot().get(0).title.contains("\n"));
+        SentNotificationLog.clear();
+        assertTrue(SentNotificationLog.snapshot().isEmpty());
+    }
 }

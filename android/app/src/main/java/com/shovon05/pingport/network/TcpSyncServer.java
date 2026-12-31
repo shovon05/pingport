@@ -58,7 +58,8 @@ public final class TcpSyncServer {
                     break;
                 }
                 client = currentSocket.accept();
-                client.setSoTimeout(ProtocolKeys.READ_TIMEOUT_MILLISECONDS);
+                client.setTcpNoDelay(true);
+                client.setSoTimeout(1000);
                 byte[] frameData = FrameCodec.readFrameFromStream(client.getInputStream());
                 String remoteAddress = client.getInetAddress() != null
                         ? client.getInetAddress().getHostAddress()

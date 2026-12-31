@@ -1,9 +1,34 @@
 import Foundation
 import Security
 
+/// Stores the 32-byte pairing secret in macOS Keychain with an in-memory cache
+/// to avoid redundant securityd IPC on every incoming or outgoing frame.
 enum KeychainSecretStore {
     private static let serviceName = "com.shovon05.pingport"
     private static let accountName = "pairing-secret"
+    private static let cache = SecretCache()
+
+    private final class SecretCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isLoaded = false
+        private var value: Data?
+
+        func get() -> (isLoaded: Bool, value: Data?) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (isLoaded, value)
+        }
+
+        func set(_ newValue: Data?) {
+            lock.lock()
+            defer { lock.unlock() }
+            if var old = value {
+                old.resetBytes(in: 0..<old.count)
+            }
+            value = newValue
+            isLoaded = true
+        }
+    }
 
     static func saveSecret(_ secret: Data) throws {
         let query: [String: Any] = [
@@ -26,9 +51,18 @@ enum KeychainSecretStore {
                 userInfo: [NSLocalizedDescriptionKey: "Failed to save pairing secret to Keychain (OSStatus \(status))"]
             )
         }
+        cache.set(secret)
     }
 
     static func loadSecret(serviceName: String = KeychainSecretStore.serviceName) -> Data? {
+        let isActiveService = (serviceName == KeychainSecretStore.serviceName)
+        if isActiveService {
+            let cached = cache.get()
+            if cached.isLoaded {
+                return cached.value
+            }
+        }
+
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: serviceName,
@@ -38,10 +72,12 @@ enum KeychainSecretStore {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else {
-            return nil
+        let secret = (status == errSecSuccess) ? (result as? Data) : nil
+
+        if isActiveService {
+            cache.set(secret)
         }
-        return result as? Data
+        return secret
     }
 
     static func deleteSecret() {
@@ -51,5 +87,6 @@ enum KeychainSecretStore {
             kSecAttrAccount as String: accountName
         ]
         SecItemDelete(query as CFDictionary)
+        cache.set(nil)
     }
 }

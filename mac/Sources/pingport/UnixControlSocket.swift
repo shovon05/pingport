@@ -77,6 +77,12 @@ final class UnixControlSocketServer: @unchecked Sendable {
                 continue
             }
             defer { close(client) }
+            // Defense-in-depth: reject local connections from any other UID.
+            var peerUid: uid_t = 0
+            var peerGid: gid_t = 0
+            guard getpeereid(client, &peerUid, &peerGid) == 0, peerUid == getuid() else {
+                continue
+            }
             Self.applyTimeout(descriptor: client, seconds: 3)
 
             var buffer = [UInt8](repeating: 0, count: 1024)

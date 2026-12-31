@@ -16,6 +16,8 @@ final class SyncAgent: @unchecked Sendable {
     private let pairingLock = NSLock()
     private var pendingPairingSecret: Data?
     private var pendingPairingExpiresAt: Date?
+    private let statsLock = NSLock()
+    private var relayedNotificationCount: Int = 0
 
     @MainActor
     func runForever() throws {
@@ -63,10 +65,19 @@ final class SyncAgent: @unchecked Sendable {
             statusProvider: { [weak self] in
                 self?.shortStatusLine() ?? "PingPort"
             },
+            detailProvider: { [weak self] in
+                self?.menuDetailLine() ?? ""
+            },
+            isPausedProvider: { [weak self] in
+                self?.stateStore.snapshot().isPaused ?? false
+            },
             onTogglePause: { [weak self] in
                 guard let self else { return }
                 let paused = self.stateStore.snapshot().isPaused
                 _ = self.handleControlCommand(paused ? "resume" : "pause")
+            },
+            onOpenLogs: {
+                NSWorkspace.shared.open(AgentPaths.logFileUrl)
             },
             onQuit: {
                 NSApplication.shared.terminate(nil)
@@ -252,6 +263,9 @@ final class SyncAgent: @unchecked Sendable {
         case .notificationPosted:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
+                    if completedNewPairing {
+                        state.outgoingCounter = 0
+                    }
                     state.lastAcceptedCounter = message.messageCounter
                     if !remoteIp.isEmpty {
                         state.peerHost = remoteIp
@@ -262,6 +276,9 @@ final class SyncAgent: @unchecked Sendable {
                 responseCounter = result.0
                 responseState = result.1
                 if !result.2, let notificationId = message.notificationId {
+                    statsLock.lock()
+                    relayedNotificationCount += 1
+                    statsLock.unlock()
                     notificationMirrorManager?.showNotification(
                         notificationId: notificationId,
                         appName: message.appName ?? "",
@@ -278,6 +295,9 @@ final class SyncAgent: @unchecked Sendable {
         case .notificationRemoved:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState) in
+                    if completedNewPairing {
+                        state.outgoingCounter = 0
+                    }
                     state.lastAcceptedCounter = message.messageCounter
                     if !remoteIp.isEmpty {
                         state.peerHost = remoteIp
@@ -295,9 +315,12 @@ final class SyncAgent: @unchecked Sendable {
                 return nil
             }
 
-        default:
+        case .state, .ack:
             do {
                 let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
+                    if completedNewPairing {
+                        state.outgoingCounter = 0
+                    }
                     state.lastAcceptedCounter = message.messageCounter
                     if !remoteIp.isEmpty {
                         state.peerHost = remoteIp
@@ -318,7 +341,7 @@ final class SyncAgent: @unchecked Sendable {
                         applyTarget = nil
                     }
                     state.outgoingCounter += 1
-                    state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
+                    state.lastSyncIso = Date().ISO8601Format()
                     state.lastSyncResult = "received \(message.type.rawValue)"
                     return (applyTarget, state.outgoingCounter, state.syncState)
                 }
@@ -328,6 +351,10 @@ final class SyncAgent: @unchecked Sendable {
             } catch {
                 return nil
             }
+
+        case .notificationReply, .notificationDismiss:
+            // Unexpected direction for Mac receiver; drop silently.
+            return nil
         }
 
         if let shouldApplyDnd {
@@ -466,7 +493,7 @@ final class SyncAgent: @unchecked Sendable {
 
             let applyTarget = try? self.stateStore.update { state -> Bool? in
                 state.lastAcceptedCounter = ack.messageCounter
-                state.lastSyncIso = ISO8601DateFormatter().string(from: Date())
+                state.lastSyncIso = Date().ISO8601Format()
                 state.lastSyncResult = "synced (\(reason))"
                 let merge = StateMerger.merge(
                     current: state.syncState,
@@ -490,8 +517,17 @@ final class SyncAgent: @unchecked Sendable {
         let state = stateStore.snapshot()
         let paired = KeychainSecretStore.loadSecret() != nil
         if !paired { return "Not paired" }
-        if state.isPaused { return "Paused" }
-        return state.isDndOn ? "Paired · Last known DND: On" : "Paired · Last known DND: Off"
+        if state.isPaused { return "Sync paused" }
+        return state.isDndOn ? "Active · DND On (last known)" : "Active · DND Off (last known)"
+    }
+
+    private func menuDetailLine() -> String {
+        statsLock.lock()
+        let relayed = relayedNotificationCount
+        statsLock.unlock()
+        let state = stateStore.snapshot()
+        let syncText = state.lastSyncResult ?? "no sync yet"
+        return "\(relayed) relayed this session · \(syncText)"
     }
 
     private func detailedStatus() -> String {

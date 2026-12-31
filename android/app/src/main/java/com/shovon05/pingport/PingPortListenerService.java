@@ -19,6 +19,7 @@ import com.shovon05.pingport.network.TcpSyncClient;
 import com.shovon05.pingport.network.TcpSyncServer;
 import com.shovon05.pingport.notifications.ReplyActionSelector;
 import com.shovon05.pingport.notifications.ReplyGuard;
+import com.shovon05.pingport.notifications.SentNotificationLog;
 import com.shovon05.pingport.protocol.FrameCodec;
 import com.shovon05.pingport.protocol.ProtocolKeys;
 import com.shovon05.pingport.protocol.ProtocolMessage;
@@ -26,6 +27,8 @@ import com.shovon05.pingport.protocol.StateMerger;
 import com.shovon05.pingport.storage.SyncPreferencesStore;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -62,6 +65,12 @@ public class PingPortListenerService extends NotificationListenerService {
 
     private final ConcurrentHashMap<String, ReplyTarget> replyTargets = new ConcurrentHashMap<>();
     private final ReplyGuard replyGuard = new ReplyGuard();
+    private final Map<String, String> appLabelCache = new LinkedHashMap<String, String>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 128;
+        }
+    };
 
     private final Object echoLock = new Object();
     private Boolean applyingTargetIsDndOn;
@@ -157,6 +166,10 @@ public class PingPortListenerService extends NotificationListenerService {
         }
 
         Bundle extras = notification.extras;
+        if (extras != null && extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0) {
+            // Skip download/upload progress spam to save Wi-Fi, CPU, and Mac banners.
+            return;
+        }
         String title = readExtraString(extras, Notification.EXTRA_TITLE);
         String text = readExtraString(extras, Notification.EXTRA_TEXT);
         if (text.isEmpty()) {
@@ -172,11 +185,15 @@ public class PingPortListenerService extends NotificationListenerService {
         String safeText = truncate(text, MAX_TEXT_LENGTH);
 
         boolean hasReplyAction = cacheReplyTarget(notificationId, notification.actions);
-        sendNotificationMessageAsync(() -> {
-            long counter = store.allocateAndPersistNextOutgoingCounter();
-            return ProtocolMessage.notificationPosted(
-                    counter, notificationId, appName, safeTitle, safeText, hasReplyAction);
-        });
+        sendNotificationMessageAsync(
+                () -> {
+                    long counter = store.allocateAndPersistNextOutgoingCounter();
+                    return ProtocolMessage.notificationPosted(
+                            counter, notificationId, appName, safeTitle, safeText, hasReplyAction);
+                },
+                appName,
+                safeTitle,
+                "Sent");
     }
 
     @Override
@@ -190,10 +207,14 @@ public class PingPortListenerService extends NotificationListenerService {
         if (store.isPaused() || !store.isPaired()) {
             return;
         }
-        sendNotificationMessageAsync(() -> {
-            long counter = store.allocateAndPersistNextOutgoingCounter();
-            return ProtocolMessage.notificationRemoved(counter, notificationId);
-        });
+        sendNotificationMessageAsync(
+                () -> {
+                    long counter = store.allocateAndPersistNextOutgoingCounter();
+                    return ProtocolMessage.notificationRemoved(counter, notificationId);
+                },
+                null,
+                null,
+                null);
     }
 
     private boolean cacheReplyTarget(String notificationId, Notification.Action[] actions) {
@@ -255,14 +276,25 @@ public class PingPortListenerService extends NotificationListenerService {
     }
 
     private String resolveAppLabel(String packageName) {
+        synchronized (appLabelCache) {
+            String cached = appLabelCache.get(packageName);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        String resolved;
         try {
             PackageManager packageManager = getPackageManager();
             ApplicationInfo info = packageManager.getApplicationInfo(packageName, 0);
             CharSequence label = packageManager.getApplicationLabel(info);
-            return label != null ? label.toString() : packageName;
+            resolved = label != null ? label.toString() : packageName;
         } catch (PackageManager.NameNotFoundException ignored) {
-            return packageName;
+            resolved = packageName;
         }
+        synchronized (appLabelCache) {
+            appLabelCache.put(packageName, resolved);
+        }
+        return resolved;
     }
 
     private static String readExtraString(Bundle extras, String key) {
@@ -361,7 +393,8 @@ public class PingPortListenerService extends NotificationListenerService {
                 if (!store.isPaused()) {
                     handleNotificationDismiss(incoming);
                 }
-            } else {
+            } else if (incoming.getType() == ProtocolMessage.MessageType.STATE
+                    || incoming.getType() == ProtocolMessage.MessageType.ACK) {
                 StateMerger.SyncState current = store.getSyncState();
                 StateMerger.MergeResult merge = StateMerger.merge(
                         current,
@@ -373,6 +406,9 @@ public class PingPortListenerService extends NotificationListenerService {
                     }
                 }
                 store.saveLastSyncText(Instant.now().toString() + " (received)");
+            } else {
+                // Unexpected message direction for Android receiver; drop silently.
+                return null;
             }
 
             StateMerger.SyncState replyState = store.getSyncState();
@@ -393,7 +429,11 @@ public class PingPortListenerService extends NotificationListenerService {
         ProtocolMessage create() throws Exception;
     }
 
-    private void sendNotificationMessageAsync(MessageSupplier messageSupplier) {
+    private void sendNotificationMessageAsync(
+            MessageSupplier messageSupplier,
+            String logAppName,
+            String logTitle,
+            String successStatus) {
         if (senderExecutor == null || senderExecutor.isShutdown()) {
             return;
         }
@@ -412,6 +452,9 @@ public class PingPortListenerService extends NotificationListenerService {
                 byte[] frame = FrameCodec.encode(message, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
                 byte[] ackFrame = exchangeWithNsdFallback(macHost, store.getMacPort(), frame);
                 if (ackFrame == null) {
+                    if (logAppName != null) {
+                        SentNotificationLog.record(logAppName, logTitle, "Unreachable");
+                    }
                     return;
                 }
                 ProtocolMessage ack = FrameCodec.decode(
@@ -420,8 +463,13 @@ public class PingPortListenerService extends NotificationListenerService {
                         keys.getMacToPhoneKey(),
                         store.getLastAcceptedCounter());
                 store.saveLastAcceptedCounter(ack.getMessageCounter());
+                if (logAppName != null) {
+                    SentNotificationLog.record(logAppName, logTitle, successStatus);
+                }
             } catch (Exception ignored) {
-                // Notification delivery is best-effort; never crash listener service.
+                if (logAppName != null) {
+                    SentNotificationLog.record(logAppName, logTitle, "Failed");
+                }
             }
         });
     }

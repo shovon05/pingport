@@ -8,6 +8,10 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
     private static let defaultCategoryIdentifier = "com.shovon05.pingport.notification.default"
     private static let replyActionIdentifier = "com.shovon05.pingport.notification.replyAction"
     private static let identifierPrefix = "com.shovon05.pingport.androidNotification."
+    private static let maxReplyLength = 600
+    private static let maxTitleLength = 160
+    private static let maxBodyLength = 600
+    private static let maxAppNameLength = 80
 
     private let onReply: @Sendable (_ notificationId: String, _ replyText: String) -> Void
     private let onDismiss: @Sendable (_ notificationId: String) -> Void
@@ -72,12 +76,16 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         hasReplyAction: Bool
     ) {
         guard isBundled else { return }
+        let safeApp = Self.sanitize(appName, maxLength: Self.maxAppNameLength)
+        let safeTitle = Self.sanitize(title, maxLength: Self.maxTitleLength)
+        let safeText = Self.sanitize(text, maxLength: Self.maxBodyLength)
+
         let content = UNMutableNotificationContent()
-        content.title = title.isEmpty ? appName : title
-        if !appName.isEmpty && !title.isEmpty {
-            content.subtitle = appName
+        content.title = safeTitle.isEmpty ? safeApp : safeTitle
+        if !safeApp.isEmpty && !safeTitle.isEmpty {
+            content.subtitle = safeApp
         }
-        content.body = text
+        content.body = safeText
         content.sound = .default
         content.categoryIdentifier = hasReplyAction
             ? Self.replyCategoryIdentifier
@@ -122,13 +130,21 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         }
         if response.actionIdentifier == Self.replyActionIdentifier,
            let textResponse = response as? UNTextInputNotificationResponse {
-            let replyText = textResponse.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let replyText = Self.sanitize(
+                textResponse.userText.trimmingCharacters(in: .whitespacesAndNewlines),
+                maxLength: Self.maxReplyLength
+            )
             if !replyText.isEmpty {
                 onReply(notificationId, replyText)
             }
         } else if response.actionIdentifier == UNNotificationDismissActionIdentifier {
             onDismiss(notificationId)
         }
+    }
+
+    private static func sanitize(_ value: String, maxLength: Int) -> String {
+        let cleaned = value.replacingOccurrences(of: "\0", with: "")
+        return cleaned.count <= maxLength ? cleaned : String(cleaned.prefix(maxLength))
     }
 
     private static func localIdentifier(for notificationId: String) -> String {

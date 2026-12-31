@@ -8,6 +8,7 @@ import android.util.Base64;
 import com.shovon05.pingport.protocol.ProtocolKeys;
 import com.shovon05.pingport.protocol.StateMerger;
 import java.security.KeyStore;
+import java.util.Arrays;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -36,6 +37,8 @@ public final class SyncPreferencesStore {
     private static final String KEY_LAST_SYNC = "last_sync";
 
     private final SharedPreferences preferences;
+    private static volatile byte[] cachedSecret;
+    private static volatile boolean secretCacheLoaded;
 
     public SyncPreferencesStore(Context context) {
         this.preferences = context.getApplicationContext()
@@ -59,15 +62,23 @@ public final class SyncPreferencesStore {
                     .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
                     .putString(KEY_LAST_SYNC, "paired, awaiting first sync")
                     .commit();
+            clearCachedSecret();
+            cachedSecret = Arrays.copyOf(secret, secret.length);
+            secretCacheLoaded = true;
         } catch (Exception exception) {
             throw new IllegalStateException("Failed to store pairing secret in Android Keystore", exception);
         }
     }
 
     public synchronized byte[] loadPairingSecret() {
+        if (secretCacheLoaded) {
+            return cachedSecret == null ? null : Arrays.copyOf(cachedSecret, cachedSecret.length);
+        }
         String encodedCiphertext = preferences.getString(KEY_ENCRYPTED_SECRET, null);
         String encodedIv = preferences.getString(KEY_SECRET_IV, null);
         if (encodedCiphertext == null || encodedIv == null) {
+            cachedSecret = null;
+            secretCacheLoaded = true;
             return null;
         }
         try {
@@ -75,6 +86,8 @@ public final class SyncPreferencesStore {
             keyStore.load(null);
             SecretKey wrapperKey = (SecretKey) keyStore.getKey(KEYSTORE_ALIAS, null);
             if (wrapperKey == null) {
+                cachedSecret = null;
+                secretCacheLoaded = true;
                 return null;
             }
             byte[] ciphertext = Base64.decode(encodedCiphertext, Base64.NO_WRAP);
@@ -82,7 +95,14 @@ public final class SyncPreferencesStore {
             Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, wrapperKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] secret = cipher.doFinal(ciphertext);
-            return secret.length == ProtocolKeys.SECRET_LENGTH ? secret : null;
+            if (secret.length == ProtocolKeys.SECRET_LENGTH) {
+                cachedSecret = secret;
+                secretCacheLoaded = true;
+                return Arrays.copyOf(secret, secret.length);
+            }
+            cachedSecret = null;
+            secretCacheLoaded = true;
+            return null;
         } catch (Exception exception) {
             return null;
         }
@@ -102,6 +122,8 @@ public final class SyncPreferencesStore {
                 .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
                 .putString(KEY_LAST_SYNC, "unpaired")
                 .commit();
+        clearCachedSecret();
+        secretCacheLoaded = true;
         try {
             KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
             keyStore.load(null);
@@ -113,11 +135,21 @@ public final class SyncPreferencesStore {
         }
     }
 
+    private static void clearCachedSecret() {
+        if (cachedSecret != null) {
+            Arrays.fill(cachedSecret, (byte) 0);
+            cachedSecret = null;
+        }
+    }
+
     public synchronized String getMacHost() {
         return preferences.getString(KEY_MAC_HOST, null);
     }
 
     public synchronized void updateMacHost(String host) {
+        if (host == null || host.equals(preferences.getString(KEY_MAC_HOST, null))) {
+            return;
+        }
         preferences.edit().putString(KEY_MAC_HOST, host).apply();
     }
 

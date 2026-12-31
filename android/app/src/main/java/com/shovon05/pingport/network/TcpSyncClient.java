@@ -16,6 +16,7 @@ public final class TcpSyncClient {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), ProtocolKeys.READ_TIMEOUT_MILLISECONDS);
             socket.setSoTimeout(ProtocolKeys.READ_TIMEOUT_MILLISECONDS);
+            socket.setTcpNoDelay(true);
             OutputStream outputStream = socket.getOutputStream();
             outputStream.write(outgoingFrame);
             outputStream.flush();

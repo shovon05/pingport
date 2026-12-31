@@ -1,14 +1,14 @@
-# MacDroid Sync (`dndsync`)
+# AMS (Android, Mac Sync) (`ams`)
 
 Minimal, event-driven, end-to-end encrypted Do Not Disturb sync between one Mac
 and one Android phone over direct TCP on the same Wi-Fi.
 
 - **License:** Apache-2.0 (clean-room implementation; see `NOTICE`)
-- **Android package:** `com.android.dndsync` (Java, plain Views, `minSdk 34`, `targetSdk 34`)
-- **Mac identifier / launchd label:** `com.mac.dndsync` (Swift CLI, macOS 26+)
+- **Android package:** `com.android.ams` (Java, plain Views, `minSdk 34`, `targetSdk 34`)
+- **Mac identifier / launchd label:** `com.mac.ams` (Swift CLI, macOS 26+)
 - **No cloud, no accounts, no Firebase, no analytics, no polling, no wake locks, no held multicast lock.**
 
-> Note on `com.android.dndsync`: the `com.android.*` prefix is conventionally
+> Note on `com.android.ams`: the `com.android.*` prefix is conventionally
 > reserved for Android system apps and cannot be published on Google Play. Keep
 > this for sideloaded personal builds, or change `applicationId` / `namespace`
 > before any public store distribution.
@@ -19,39 +19,39 @@ and one Android phone over direct TCP on the same Wi-Fi.
 
 ## Architecture
 
-- **Mac (`mac/`)**: Swift command-line tool `dndsync` run by a LaunchAgent.
-  Shortcuts Focus automations call `dndsync report on|off`, which talks to the
+- **Mac (`mac/`)**: Swift command-line tool `ams` run by a LaunchAgent.
+  Shortcuts Focus automations call `ams report on|off`, which talks to the
   agent over a Unix domain socket in a `0700` directory. Incoming changes run
-  `shortcuts run "DndSync On"` or `shortcuts run "DndSync Off"`.
+  `shortcuts run "AMS On"` or `shortcuts run "AMS Off"`.
 - **Android (`android/`)**: `NotificationListenerService` hosts the TCP
   listener, DND observer (`onInterruptionFilterChanged`), and sender.
 - **Protocol (`docs/protocol.md`)**: HKDF-SHA256 directional keys, 512-byte max
   framed AES-256-GCM messages with `[version, sender]` AAD, persistent replay
   counters, and `stateVersion` merge (higher wins, tie = DND on).
-- **Phase 1 Gate App (`gate-android/`)**: throwaway `com.android.dndsync.gate`
+- **Phase 1 Gate App (`gate-android/`)**: throwaway `com.android.ams.gate`
   app to verify HyperOS behavior before daily use.
 
 ## Mac Quick Start
 
 1. Create two Shortcuts in Shortcuts.app:
-   - `DndSync On` (Set Focus: Do Not Disturb → On)
-   - `DndSync Off` (Set Focus: Do Not Disturb → Off)
+   - `AMS On` (Set Focus: Do Not Disturb → On)
+   - `AMS Off` (Set Focus: Do Not Disturb → Off)
 2. Create two Focus automations (set to **Run Immediately**):
-   - Do Not Disturb turned **On** → Run Shell Script: `~/.local/bin/dndsync report on`
-   - Do Not Disturb turned **Off** → Run Shell Script: `~/.local/bin/dndsync report off`
-3. Install `dndsync`:
+   - Do Not Disturb turned **On** → Run Shell Script: `~/.local/bin/ams report on`
+   - Do Not Disturb turned **Off** → Run Shell Script: `~/.local/bin/ams report off`
+3. Install `ams`:
    ```sh
    ./install.sh
    ```
    Or build from source:
    ```sh
    cd mac && swift build -c release
-   cp .build/release/dndsync ~/.local/bin/dndsync
-   dndsync install
+   cp .build/release/ams ~/.local/bin/ams
+   ams install
    ```
 4. Pair:
    ```sh
-   dndsync pair
+   ams pair
    ```
 5. Other commands: `status`, `report on|off`, `pause`, `resume`, `logs`,
    `menubar on|off`, `unpair`, `uninstall`.
@@ -59,12 +59,12 @@ and one Android phone over direct TCP on the same Wi-Fi.
 ## Android Quick Start
 
 1. Open `android/` in Android Studio (JDK 17 or 21, SDK 34) and build/install
-   `com.android.dndsync`, or install the signed release APK.
-2. Add the **DND Sync** Quick Settings tile (tapping pauses/resumes sync;
+   `com.android.ams`, or install the signed release APK.
+2. Add the **AMS** Quick Settings tile (tapping pauses/resumes sync;
    long-press opens Settings).
 3. On Settings: grant **Do Not Disturb / Notification Access**, then scan the
    Mac QR code (uses Google code scanner, no camera permission) or paste the
-   `dndsync1:...` string.
+   `ams1:...` string.
 4. Optionally enable **Show in app drawer** (uses a disabled-by-default
    `activity-alias` so disabling it never leaves a placeholder icon).
 
@@ -82,5 +82,5 @@ unreachable when it expires, the other stays on until they reconnect.
 ## Security & Verification Status
 
 See `docs/gate-results.md` and `docs/power.md`. Unit tests for the shared
-protocol vectors live in `mac/Tests/DndSyncProtocolTests/` and
-`android/app/src/test/java/com/android/dndsync/protocol/`.
+protocol vectors live in `mac/Tests/AMSProtocolTests/` and
+`android/app/src/test/java/com/android/ams/protocol/`.

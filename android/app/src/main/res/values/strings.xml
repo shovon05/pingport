@@ -1,15 +1,15 @@
 <resources>
-    <string name="app_name">DND Sync</string>
-    <string name="listener_service_label">DND Sync Listener</string>
-    <string name="tile_label">DND Sync</string>
+    <string name="app_name">AMS</string>
+    <string name="listener_service_label">AMS Listener</string>
+    <string name="tile_label">AMS</string>
     <string name="tile_active">Sync active</string>
     <string name="tile_paused">Sync paused</string>
-    <string name="heading_title">MacDroid Sync</string>
+    <string name="heading_title">AMS (Android, Mac Sync)</string>
     <string name="button_grant_listener">Grant notification access</string>
     <string name="button_grant_dnd">Grant DND policy access</string>
     <string name="button_scan_qr">Scan pairing QR code</string>
     <string name="button_paste_pair">Pair with pasted code</string>
-    <string name="hint_pairing_code">dndsync1:...</string>
+    <string name="hint_pairing_code">ams1:...</string>
     <string name="button_pause">Pause sync</string>
     <string name="button_resume">Resume sync</string>
     <string name="button_unpair">Unpair</string>

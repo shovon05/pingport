@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.android.dndsync.gate'
+    namespace 'com.android.ams.gate'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'com.android.dndsync.gate'
+        applicationId 'com.android.ams.gate'
         minSdk 34
         targetSdk 34
         versionCode 1

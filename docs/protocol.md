@@ -1,4 +1,4 @@
-# MacDroid Sync Protocol Specification (v1)
+# AMS (Android, Mac Sync) Protocol Specification (v1)
 
 One job only: keep Do Not Disturb (DND) identical on one Mac and one Android
 phone over direct TCP on the same Wi-Fi.
@@ -9,16 +9,16 @@ The Mac generates a fresh 32-byte cryptographically random pairing secret and
 prints a QR code and text string in the terminal:
 
 ```text
-dndsync1:<base64url-secret>:<mac-hostname.local>:<mac-port>
+ams1:<base64url-secret>:<mac-hostname.local>:<mac-port>
 ```
 
-- Scheme prefix: `dndsync1:` (exact match required)
+- Scheme prefix: `ams1:` (exact match required)
 - `<base64url-secret>`: RFC 4648 URL-safe Base64 without `=` padding, decoding
   to exactly 32 bytes.
 - `<mac-hostname.local>`: Bonjour/mDNS hostname or LAN IPv4 address / IPv6 literal.
 - `<mac-port>`: TCP port integer in `1...65535` (default `47820`).
 
-The Mac opens a pairing window for **2 minutes** after `dndsync pair` runs.
+The Mac opens a pairing window for **2 minutes** after `ams pair` runs.
 The first valid encrypted message from the phone completes pairing. Expired or
 old codes are rejected silently.
 
@@ -27,7 +27,7 @@ old codes are rejected silently.
 Two directional 256-bit AES keys are derived from the 32-byte pairing secret
 using **HKDF-SHA256** (RFC 5869):
 
-- Salt (UTF-8): `dndsync-v1`
+- Salt (UTF-8): `ams-v1`
 - Mac → Phone key info (UTF-8): `mac-to-phone`
 - Phone → Mac key info (UTF-8): `phone-to-mac`
 - Output length: 32 bytes per key
@@ -98,7 +98,7 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
   `"state"` frame, reads one `"ack"` frame, and closes. No connection is held
   open.
 - Default ports: Mac `47820`, Phone `47821` (configurable).
-- Bonjour/NSD service type: `_dndsync._tcp` with no pair identifier, secret, or
+- Bonjour/NSD service type: `_ams._tcp` with no pair identifier, secret, or
   sensitive TXT records.
 - Anything failing length, authentication, version, sender, JSON, or counter
   checks: close silently, change nothing.
@@ -108,5 +108,5 @@ The decrypted payload is UTF-8 JSON with exactly these four fields:
 
 `testdata/protocol_vectors.json` contains fixed inputs (pairing secret, derived
 keys, nonce, plaintext JSON, exact wire bytes) verified by both the Swift
-(`mac/Tests/DndSyncProtocolTests`) and Java (`android/app/src/test/...`) test
+(`mac/Tests/AMSProtocolTests`) and Java (`android/app/src/test/...`) test
 suites.

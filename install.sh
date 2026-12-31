@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${MACDROID_SYNC_REPO:-shovon05/macdroid-sync}"
+REPO="${AMS_REPO:-shovon05/ams}"
 VERSION="${1:-latest}"
 INSTALL_DIR="${HOME}/.local/bin"
-BINARY_NAME="dndsync"
+BINARY_NAME="ams"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-  echo "Error: prebuilt dndsync binaries are for macOS arm64 only." >&2
+  echo "Error: prebuilt ams binaries are for macOS arm64 only." >&2
   exit 1
 fi
 

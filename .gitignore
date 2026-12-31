@@ -18,8 +18,8 @@ gate-android/local.properties
 *.secret
 *.key
 pairing.*
-dndsync-state.json
-dndsync-config.json
+ams-state.json
+ams-config.json
 .env
 .env.*
 

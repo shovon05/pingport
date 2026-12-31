@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "MacDroidSync",
+    name: "AMS",
     platforms: [
         .macOS(.v15)
     ],
     products: [
-        .library(name: "DndSyncProtocol", targets: ["DndSyncProtocol"]),
-        .executable(name: "dndsync", targets: ["dndsync"])
+        .library(name: "AMSProtocol", targets: ["AMSProtocol"]),
+        .executable(name: "ams", targets: ["ams"])
     ],
     targets: [
         .target(
-            name: "DndSyncProtocol",
-            path: "Sources/DndSyncProtocol"
+            name: "AMSProtocol",
+            path: "Sources/AMSProtocol"
         ),
         .executableTarget(
-            name: "dndsync",
-            dependencies: ["DndSyncProtocol"],
-            path: "Sources/dndsync",
+            name: "ams",
+            dependencies: ["AMSProtocol"],
+            path: "Sources/ams",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreImage"),
@@ -27,9 +27,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "DndSyncProtocolTests",
-            dependencies: ["DndSyncProtocol"],
-            path: "Tests/DndSyncProtocolTests"
+            name: "AMSProtocolTests",
+            dependencies: ["AMSProtocol"],
+            path: "Tests/AMSProtocolTests"
         )
     ]
 )

@@ -38,7 +38,7 @@
         </activity-alias>
 
         <service
-            android:name=".DndSyncListenerService"
+            android:name=".AMSListenerService"
             android:exported="true"
             android:label="@string/listener_service_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

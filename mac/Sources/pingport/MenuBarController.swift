@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 
-/// Native macOS status bar item running inside `PingPort.app` (visible by default).
-/// Shows live connection/DND status, a warning row when macOS Notifications are disabled
-/// (matching vmd1/gossip's MenuBarView), and quick access to Settings, DND Setup, and QR pairing.
+/// Native macOS status bar item running inside `PingPort.app`.
+/// Draws the crisp monochrome PingPort S-curve + two-node template glyph matching the
+/// official system icon (white in dark menu bar, black in light menu bar).
 @MainActor
 final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
@@ -14,7 +14,6 @@ final class MenuBarController: NSObject {
     private let onMenuWillOpen: () -> Void
     private let onOpenWindow: () -> Void
     private let onOpenDndSetup: () -> Void
-    private let onShowPairingQr: () -> Void
     private let onOpenNotificationSettings: () -> Void
     private let onTogglePause: () -> Void
     private let onOpenLogs: () -> Void
@@ -28,7 +27,6 @@ final class MenuBarController: NSObject {
         onMenuWillOpen: @escaping () -> Void,
         onOpenWindow: @escaping () -> Void,
         onOpenDndSetup: @escaping () -> Void,
-        onShowPairingQr: @escaping () -> Void,
         onOpenNotificationSettings: @escaping () -> Void,
         onTogglePause: @escaping () -> Void,
         onOpenLogs: @escaping () -> Void,
@@ -41,7 +39,6 @@ final class MenuBarController: NSObject {
         self.onMenuWillOpen = onMenuWillOpen
         self.onOpenWindow = onOpenWindow
         self.onOpenDndSetup = onOpenDndSetup
-        self.onShowPairingQr = onShowPairingQr
         self.onOpenNotificationSettings = onOpenNotificationSettings
         self.onTogglePause = onTogglePause
         self.onOpenLogs = onOpenLogs
@@ -51,8 +48,11 @@ final class MenuBarController: NSObject {
 
     func setEnabled(_ enabled: Bool) {
         if enabled {
-            if statusItem != nil { return }
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            if statusItem != nil {
+                refresh()
+                return
+            }
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             updateSymbol(for: item)
             let menu = buildMenu()
             menu.delegate = self
@@ -73,15 +73,61 @@ final class MenuBarController: NSObject {
     }
 
     private func updateSymbol(for item: NSStatusItem) {
-        let symbolName = notificationsDeniedProvider()
-            ? "bell.slash"
-            : (isPausedProvider() ? "bell.and.waves.left.and.right" : "bell.and.waves.left.and.right.fill")
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "PingPort") {
-            image.isTemplate = true
-            item.button?.image = image
-        } else {
-            item.button?.title = "PP"
+        if notificationsDeniedProvider(),
+           let warningImage = NSImage(systemSymbolName: "bell.slash", accessibilityDescription: "PingPort notifications disabled") {
+            warningImage.isTemplate = true
+            item.button?.image = warningImage
+            item.button?.appearsDisabled = false
+            return
         }
+        let templateImage = Self.makePingPortTemplateGlyph(size: 18)
+        item.button?.image = templateImage
+        item.button?.appearsDisabled = isPausedProvider()
+    }
+
+    /// Vector-drawn monochrome template mark matching the PingPort icon concept.
+    static func makePingPortTemplateGlyph(size: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+            let s = min(rect.width, rect.height)
+            let ox = (rect.width - s) * 0.5
+            let oy = (rect.height - s) * 0.5
+            let p0 = NSPoint(x: ox + 0.19 * s, y: oy + 0.78 * s)
+            let p1 = NSPoint(x: ox + 0.54 * s, y: oy + 0.77 * s)
+            let p2 = NSPoint(x: ox + 0.46 * s, y: oy + 0.23 * s)
+            let p3 = NSPoint(x: ox + 0.81 * s, y: oy + 0.22 * s)
+
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+
+            let curve = NSBezierPath()
+            curve.move(to: p0)
+            curve.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
+            curve.lineWidth = max(1.6, 0.105 * s)
+            curve.lineCapStyle = .round
+            curve.stroke()
+
+            let leftRadius = 0.145 * s
+            let leftDot = NSBezierPath(ovalIn: NSRect(
+                x: p0.x - leftRadius,
+                y: p0.y - leftRadius,
+                width: leftRadius * 2,
+                height: leftRadius * 2
+            ))
+            leftDot.fill()
+
+            let rightRadius = 0.135 * s
+            let rightDot = NSBezierPath(ovalIn: NSRect(
+                x: p3.x - rightRadius,
+                y: p3.y - rightRadius,
+                width: rightRadius * 2,
+                height: rightRadius * 2
+            ))
+            rightDot.fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "PingPort"
+        return image
     }
 
     private func buildMenu() -> NSMenu {
@@ -109,8 +155,10 @@ final class MenuBarController: NSObject {
                 keyEquivalent: ""
             )
             warningItem.target = self
-            let warningAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.systemRed]
-            warningItem.attributedTitle = NSAttributedString(string: warningItem.title, attributes: warningAttrs)
+            warningItem.attributedTitle = NSAttributedString(
+                string: warningItem.title,
+                attributes: [.foregroundColor: NSColor.systemRed]
+            )
             menu.addItem(warningItem)
         }
 
@@ -120,13 +168,9 @@ final class MenuBarController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
-        let dndItem = NSMenuItem(title: "Do Not Disturb Setup…", action: #selector(handleOpenDndSetup), keyEquivalent: "")
+        let dndItem = NSMenuItem(title: "DND Setup…", action: #selector(handleOpenDndSetup), keyEquivalent: "")
         dndItem.target = self
         menu.addItem(dndItem)
-
-        let qrItem = NSMenuItem(title: "Show Pairing QR…", action: #selector(handleShowPairingQr), keyEquivalent: "")
-        qrItem.target = self
-        menu.addItem(qrItem)
 
         let toggleTitle = isPausedProvider() ? "Resume Sync" : "Pause Sync"
         let togglePause = NSMenuItem(title: toggleTitle, action: #selector(handleTogglePause), keyEquivalent: "p")
@@ -147,7 +191,6 @@ final class MenuBarController: NSObject {
 
     @objc private func handleOpenWindow() { onOpenWindow() }
     @objc private func handleOpenDndSetup() { onOpenDndSetup() }
-    @objc private func handleShowPairingQr() { onShowPairingQr() }
     @objc private func handleOpenNotificationSettings() { onOpenNotificationSettings() }
     @objc private func handleTogglePause() {
         onTogglePause()

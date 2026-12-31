@@ -15,6 +15,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
@@ -40,6 +41,7 @@ import com.shovon05.pingport.notifications.SentNotificationLog;
 import com.shovon05.pingport.protocol.PairingString;
 import com.shovon05.pingport.protocol.ProtocolException;
 import com.shovon05.pingport.storage.SyncPreferencesStore;
+import com.shovon05.pingport.update.UpdateChecker;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,16 +54,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Calm Day/Night multi-page Android UI modeled after vmd1/gossip's Home -> Settings structure:
- * Home (status dot, paired Mac, quick links, Sent-to-Mac in-memory log) -> Settings ->
- * Devices & Pairing, Notifications (Forwarded Apps + Send Test Notification), Features,
- * and Permissions & Battery Health (including POCO F6 / HyperOS guidance).
- * Built with pure native Views (zero Compose/DI overhead, minimal APK and battery footprint).
+ * Calm, wallpaper-adaptive Material You (Material 3) multi-page Android UI:
+ * - Home: status dot, paired Mac, update banner, pause toggle, minimal summary links.
+ * - Settings: Devices & Pairing (pencil rename + QR), Notifications (Forwarded Apps with
+ *   per-type switches + Notification Log + Test Notification), Features, Permissions & Battery,
+ *   and About & Updates.
+ * Pure native Views (zero Compose/DI overhead, minimal APK & battery footprint).
  */
 public class SettingsActivity extends Activity {
     private static final String LAUNCHER_ALIAS_CLASS = "com.shovon05.pingport.LauncherAlias";
     private static final int MAX_PAIRING_INPUT_LENGTH = 512;
     private static final int REQUEST_POST_NOTIFICATIONS = 401;
+    private static final String CURRENT_VERSION = "1.3.0";
 
     private enum Page {
         HOME,
@@ -69,8 +73,10 @@ public class SettingsActivity extends Activity {
         DEVICES,
         NOTIFICATIONS,
         FORWARDED_APPS,
+        NOTIFICATION_LOG,
         FEATURES,
-        PERMISSIONS
+        PERMISSIONS,
+        ABOUT
     }
 
     private static final class AppEntry {
@@ -97,6 +103,9 @@ public class SettingsActivity extends Activity {
     private LinearLayout subPageContainer;
 
     private TextView headerSubtitle;
+    private LinearLayout updateBanner;
+    private TextView updateBannerTitle;
+    private Button updateBannerButton;
     private LinearLayout warningBanner;
     private TextView warningBannerText;
     private View statusDot;
@@ -104,13 +113,17 @@ public class SettingsActivity extends Activity {
     private TextView syncPill;
     private TextView statusTextView;
     private Button pauseToggleButton;
-    private LinearLayout homeShortcutsCard;
-    private LinearLayout sentLogContainer;
+    private LinearLayout homeSummaryCard;
+    private LinearLayout activeLogContainer;
 
     private final Deque<Page> backStack = new ArrayDeque<>();
     private Page currentPage = Page.HOME;
     private boolean permissionPromptShownThisSession;
+    private boolean isEditingDeviceName;
+    private String expandedAppPackage;
     private List<AppEntry> cachedApps;
+    private UpdateChecker.UpdateInfo availableUpdate;
+
     /** Field, not a lambda argument: SharedPreferences only keeps a weak reference. */
     private final SharedPreferences.OnSharedPreferenceChangeListener storeListener =
             (preferences, key) -> runOnUiThread(() -> {
@@ -123,6 +136,8 @@ public class SettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
+        getWindow().setStatusBarColor(getColor(R.color.pp_background));
+        getWindow().setNavigationBarColor(getColor(R.color.pp_background));
 
         store = new SyncPreferencesStore(this);
         forwardSettings = NotificationForwardSettings.getInstance(this);
@@ -136,6 +151,9 @@ public class SettingsActivity extends Activity {
         subPageContainer = findViewById(R.id.subPageContainer);
 
         headerSubtitle = findViewById(R.id.headerSubtitle);
+        updateBanner = findViewById(R.id.updateBanner);
+        updateBannerTitle = findViewById(R.id.updateBannerTitle);
+        updateBannerButton = findViewById(R.id.updateBannerButton);
         warningBanner = findViewById(R.id.warningBanner);
         warningBannerText = findViewById(R.id.warningBannerText);
         statusDot = findViewById(R.id.statusDot);
@@ -143,14 +161,18 @@ public class SettingsActivity extends Activity {
         syncPill = findViewById(R.id.syncPill);
         statusTextView = findViewById(R.id.statusTextView);
         pauseToggleButton = findViewById(R.id.pauseToggleButton);
-        homeShortcutsCard = findViewById(R.id.homeShortcutsCard);
-        sentLogContainer = findViewById(R.id.sentLogContainer);
+        homeSummaryCard = findViewById(R.id.homeSummaryCard);
 
         findViewById(R.id.backButton).setOnClickListener(view -> navigateBack());
         findViewById(R.id.openSettingsButton).setOnClickListener(view -> navigateTo(Page.SETTINGS));
         findViewById(R.id.warningBannerButton).setOnClickListener(view -> navigateTo(Page.PERMISSIONS));
-        findViewById(R.id.homePairButton).setOnClickListener(view -> navigateTo(Page.DEVICES));
-        findViewById(R.id.clearLogButton).setOnClickListener(view -> SentNotificationLog.clear());
+        findViewById(R.id.homeGithubLink).setOnClickListener(view -> openUrl(UpdateChecker.REPOSITORY_URL));
+        findViewById(R.id.homeCheckUpdateLink).setOnClickListener(view -> checkUpdates(true));
+        updateBannerButton.setOnClickListener(view -> {
+            if (availableUpdate != null) {
+                openUrl(availableUpdate.downloadUrl);
+            }
+        });
 
         pauseToggleButton.setOnClickListener(view -> {
             boolean nextPaused = !store.isPaused();
@@ -161,12 +183,18 @@ public class SettingsActivity extends Activity {
             }
             refreshHome();
         });
+
+        checkUpdates(false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        SentNotificationLog.setChangeListener(() -> runOnUiThread(this::renderSentLog));
+        SentNotificationLog.setChangeListener(() -> runOnUiThread(() -> {
+            if (currentPage == Page.NOTIFICATION_LOG && activeLogContainer != null) {
+                renderSentLogInto(activeLogContainer);
+            }
+        }));
         store.registerChangeListener(storeListener);
         renderCurrentPage();
         promptForMissingPermissionsOnce();
@@ -204,15 +232,13 @@ public class SettingsActivity extends Activity {
     }
 
     private void navigateBack() {
-        if (backStack.isEmpty()) {
-            currentPage = Page.HOME;
-        } else {
-            currentPage = backStack.pop();
-        }
+        isEditingDeviceName = false;
+        currentPage = backStack.isEmpty() ? Page.HOME : backStack.pop();
         renderCurrentPage();
     }
 
     private void renderCurrentPage() {
+        activeLogContainer = null;
         pageScrollView.scrollTo(0, 0);
         if (currentPage == Page.HOME) {
             subPageHeader.setVisibility(View.GONE);
@@ -244,6 +270,10 @@ public class SettingsActivity extends Activity {
                 subPageTitle.setText("Forwarded Apps");
                 renderForwardedAppsPage();
                 break;
+            case NOTIFICATION_LOG:
+                subPageTitle.setText("Notification Log");
+                renderNotificationLogPage();
+                break;
             case FEATURES:
                 subPageTitle.setText("Features");
                 renderFeaturesPage();
@@ -251,6 +281,10 @@ public class SettingsActivity extends Activity {
             case PERMISSIONS:
                 subPageTitle.setText("Permissions & Battery");
                 renderPermissionsPage();
+                break;
+            case ABOUT:
+                subPageTitle.setText("About & Updates");
+                renderAboutPage();
                 break;
             default:
                 break;
@@ -277,6 +311,13 @@ public class SettingsActivity extends Activity {
             headerSubtitle.setText(R.string.heading_subtitle);
         }
 
+        if (availableUpdate != null) {
+            updateBanner.setVisibility(View.VISIBLE);
+            updateBannerTitle.setText("PingPort " + availableUpdate.version + " available");
+        } else {
+            updateBanner.setVisibility(View.GONE);
+        }
+
         if (!hasListener || !hasPolicy) {
             warningBanner.setVisibility(View.VISIBLE);
             warningBannerText.setText(!hasListener
@@ -287,15 +328,12 @@ public class SettingsActivity extends Activity {
         }
 
         int dotColor;
-        if (!isPaired) {
+        if (!isPaired || isWaiting) {
             dotColor = getColor(R.color.pp_warning);
-            statusHeadline.setText("Not paired");
+            statusHeadline.setText(isWaiting ? getString(R.string.pairing_waiting) : "Not paired");
         } else if (isPaused) {
             dotColor = getColor(R.color.pp_warning);
             statusHeadline.setText("Sync paused");
-        } else if (isWaiting) {
-            dotColor = getColor(R.color.pp_warning);
-            statusHeadline.setText(R.string.pairing_waiting);
         } else {
             dotColor = getColor(R.color.pp_success);
             statusHeadline.setText(peerName != null && !peerName.isEmpty() ? peerName : "Paired Mac");
@@ -311,29 +349,35 @@ public class SettingsActivity extends Activity {
                 getColor(isPaused ? R.color.pp_warning_soft : R.color.pp_accent_soft),
                 getColor(isPaused ? R.color.pp_warning : R.color.pp_accent));
 
-        String notifMode = store.isNotificationsEnabled() ? "on" : "off";
-        String dndMode = store.isDndSyncEnabled() ? "on" : "off";
-        int blocked = forwardSettings.getBlockedCount();
-        String appsSummary = blocked == 0 ? "all apps" : (blocked + " blocked");
         statusTextView.setText(
                 "This phone: " + store.getDeviceName()
-                        + "\nNotifications: " + notifMode + " (" + appsSummary + ")  ·  DND: " + dndMode
+                        + "\nNotifications: " + (store.isNotificationsEnabled() ? "On" : "Off")
+                        + "  ·  DND: " + (store.isDndSyncEnabled() ? "On" : "Off")
                         + "\nLast sync: " + store.getLastSyncText());
 
         pauseToggleButton.setText(isPaused ? R.string.button_resume : R.string.button_pause);
 
-        homeShortcutsCard.removeAllViews();
-        addMenuRow(homeShortcutsCard, "Forwarded apps",
-                blocked == 0 ? "All apps are forwarded to Mac" : blocked + " apps muted",
-                () -> navigateTo(Page.FORWARDED_APPS), true);
-        addMenuRow(homeShortcutsCard, "Send test notification",
-                "Verify end-to-end mirroring to your Mac",
-                this::postTestNotification, true);
-        addMenuRow(homeShortcutsCard, "Features & toggles",
-                "Switch notification or DND sync on/off",
-                () -> navigateTo(Page.FEATURES), false);
-
-        renderSentLog();
+        homeSummaryCard.removeAllViews();
+        addMenuRow(
+                homeSummaryCard,
+                isPaired ? "Manage pairing & Mac" : "Pair with your Mac",
+                isPaired ? "Rename phone, replace Mac, or unpair" : "Scan QR code or paste pairing code",
+                () -> navigateTo(Page.DEVICES),
+                true);
+        int blocked = forwardSettings.getBlockedCount();
+        int customTypes = forwardSettings.getCustomizedTypeAppCount();
+        String notifSub;
+        if (blocked == 0 && customTypes == 0) {
+            notifSub = "All apps forwarded · view log & test";
+        } else {
+            notifSub = blocked + " muted · " + customTypes + " customized · view log";
+        }
+        addMenuRow(
+                homeSummaryCard,
+                "Notifications",
+                notifSub,
+                () -> navigateTo(Page.NOTIFICATIONS),
+                false);
     }
 
     // MARK: - Settings Root Page
@@ -341,58 +385,109 @@ public class SettingsActivity extends Activity {
     private void renderSettingsRootPage() {
         LinearLayout menuCard = createCard();
         int blocked = forwardSettings.getBlockedCount();
+        int customTypes = forwardSettings.getCustomizedTypeAppCount();
         addMenuRow(menuCard, "Devices & pairing",
                 "Phone name, scan QR code, paste code, unpair",
                 () -> navigateTo(Page.DEVICES), true);
         addMenuRow(menuCard, "Notifications",
-                blocked == 0 ? "All apps forwarded · test notification" : blocked + " apps muted · test notification",
+                (blocked == 0 && customTypes == 0)
+                        ? "Per-app & type filter · log · test"
+                        : blocked + " muted · " + customTypes + " custom · log",
                 () -> navigateTo(Page.NOTIFICATIONS), true);
         addMenuRow(menuCard, "Features",
-                "Turn notification mirroring or DND sync on/off",
+                "Notification mirroring & Do Not Disturb toggles",
                 () -> navigateTo(Page.FEATURES), true);
         addMenuRow(menuCard, "Permissions & battery",
-                "Access grants, HyperOS battery tip, app drawer",
-                () -> navigateTo(Page.PERMISSIONS), false);
+                "Access grants, HyperOS tip, app drawer icon",
+                () -> navigateTo(Page.PERMISSIONS), true);
+        addMenuRow(menuCard, "About & updates",
+                "Version " + CURRENT_VERSION + " · GitHub · check updates",
+                () -> navigateTo(Page.ABOUT), false);
         subPageContainer.addView(menuCard);
-
-        TextView version = createCaption(getString(R.string.version_label));
-        version.setGravity(Gravity.CENTER);
-        version.setPadding(0, dp(20), 0, 0);
-        subPageContainer.addView(version);
     }
 
-    // MARK: - Devices & Pairing Page
+    // MARK: - Devices & Pairing Page (Merged, pencil rename matching Mac)
 
     private void renderDevicesPage() {
         LinearLayout identityCard = createCard();
         identityCard.addView(createSectionTitle("This phone"));
 
-        LinearLayout nameRow = new LinearLayout(this);
-        nameRow.setOrientation(LinearLayout.HORIZONTAL);
-        nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = dp(10);
+        if (isEditingDeviceName) {
+            LinearLayout editRow = new LinearLayout(this);
+            editRow.setOrientation(LinearLayout.HORIZONTAL);
+            editRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = dp(10);
 
-        EditText nameInput = createInput(store.getDeviceName(), getString(R.string.hint_device_name));
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        nameRow.addView(nameInput, inputParams);
+            EditText nameInput = createInput(store.getDeviceName(), getString(R.string.hint_device_name));
+            editRow.addView(nameInput, new LinearLayout.LayoutParams(0, dp(44), 1f));
 
-        Button saveBtn = createTonalButton(getString(R.string.button_save), getColor(R.color.pp_accent));
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44));
-        saveParams.leftMargin = dp(8);
-        saveBtn.setPadding(dp(16), 0, dp(16), 0);
-        saveBtn.setOnClickListener(view -> {
-            String newName = nameInput.getText().toString().trim();
-            if (!newName.isEmpty()) {
-                store.saveDeviceName(newName);
-                PingPortListenerService.triggerSendDeviceInfo();
-                Toast.makeText(this, "Device name saved", Toast.LENGTH_SHORT).show();
-            }
-        });
-        nameRow.addView(saveBtn, saveParams);
-        identityCard.addView(nameRow, rowParams);
+            Button saveBtn = createPrimaryButton(getString(R.string.button_save));
+            LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+            saveParams.leftMargin = dp(8);
+            saveBtn.setPadding(dp(16), 0, dp(16), 0);
+            saveBtn.setOnClickListener(view -> {
+                String newName = nameInput.getText().toString().trim();
+                if (!newName.isEmpty()) {
+                    store.saveDeviceName(newName);
+                    PingPortListenerService.triggerSendDeviceInfo();
+                    Toast.makeText(this, "Device name saved", Toast.LENGTH_SHORT).show();
+                }
+                isEditingDeviceName = false;
+                renderCurrentPage();
+            });
+            editRow.addView(saveBtn, saveParams);
+
+            Button cancelBtn = createTonalButton("Cancel", getColor(R.color.pp_text_secondary));
+            LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+            cancelParams.leftMargin = dp(6);
+            cancelBtn.setPadding(dp(12), 0, dp(12), 0);
+            cancelBtn.setOnClickListener(view -> {
+                isEditingDeviceName = false;
+                renderCurrentPage();
+            });
+            editRow.addView(cancelBtn, cancelParams);
+            identityCard.addView(editRow, rowParams);
+        } else {
+            LinearLayout displayRow = new LinearLayout(this);
+            displayRow.setOrientation(LinearLayout.HORIZONTAL);
+            displayRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = dp(8);
+
+            TextView nameView = new TextView(this);
+            nameView.setText(store.getDeviceName());
+            nameView.setTextColor(getColor(R.color.pp_text_primary));
+            nameView.setTextSize(16f);
+            nameView.setTypeface(null, Typeface.BOLD);
+            displayRow.addView(nameView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView editBtn = new TextView(this);
+            editBtn.setText("✎ Edit");
+            editBtn.setTextColor(getColor(R.color.pp_accent));
+            editBtn.setTextSize(13.5f);
+            editBtn.setTypeface(null, Typeface.BOLD);
+            editBtn.setBackgroundResource(R.drawable.bg_button_tonal);
+            editBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
+            editBtn.setOnClickListener(view -> {
+                isEditingDeviceName = true;
+                renderCurrentPage();
+            });
+            displayRow.addView(editBtn);
+            identityCard.addView(displayRow, rowParams);
+        }
+
+        View divider = new View(this);
+        divider.setBackgroundColor(getColor(R.color.pp_stroke));
+        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        divParams.topMargin = dp(14);
+        divParams.bottomMargin = dp(12);
+        identityCard.addView(divider, divParams);
 
         String peerName = store.getPeerName();
         String macText = store.isPaired() && !store.isPairingConfirmed()
@@ -400,17 +495,19 @@ public class SettingsActivity extends Activity {
                 : store.isPaired()
                 ? ("Paired Mac: " + (peerName != null && !peerName.isEmpty() ? peerName : "Connected Mac"))
                 : "No Mac paired yet.";
-        TextView peerInfo = createCaption(macText);
-        peerInfo.setPadding(0, dp(10), 0, 0);
-        identityCard.addView(peerInfo);
+        identityCard.addView(createCaption(macText));
         addCardToSubPage(identityCard, 0);
 
         LinearLayout pairCard = createCard();
-        pairCard.addView(createSectionTitle("Pair with Mac"));
+        pairCard.addView(createSectionTitle(store.isPaired() ? "Pair a new Mac" : "Pair with Mac"));
+        TextView guide = createCaption(
+                "1. On your Mac, open PingPort → Status → Pair a new device.\n2. Scan the QR code below or paste the pingport1: code.");
+        guide.setPadding(0, dp(6), 0, 0);
+        pairCard.addView(guide);
 
         Button scanQrBtn = createPrimaryButton(getString(R.string.button_scan_qr));
         LinearLayout.LayoutParams scanParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
         scanParams.topMargin = dp(12);
         scanQrBtn.setOnClickListener(view -> startQrScan());
         pairCard.addView(scanQrBtn, scanParams);
@@ -451,30 +548,32 @@ public class SettingsActivity extends Activity {
         pairBtn.setOnClickListener(view -> completePairingFromString(codeInput.getText().toString()));
         actions.addView(pairBtn, pairParams);
 
-        Button unpairBtn = createTonalButton(getString(R.string.button_unpair), getColor(R.color.pp_danger));
-        LinearLayout.LayoutParams unpairParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
-        unpairParams.leftMargin = dp(8);
-        unpairBtn.setPadding(dp(14), 0, dp(14), 0);
-        unpairBtn.setOnClickListener(view -> {
-            store.clearPairing();
-            Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show();
-            renderCurrentPage();
-        });
-        actions.addView(unpairBtn, unpairParams);
+        if (store.isPaired()) {
+            Button unpairBtn = createTonalButton(getString(R.string.button_unpair), getColor(R.color.pp_danger));
+            LinearLayout.LayoutParams unpairParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
+            unpairParams.leftMargin = dp(8);
+            unpairBtn.setPadding(dp(14), 0, dp(14), 0);
+            unpairBtn.setOnClickListener(view -> {
+                store.clearPairing();
+                Toast.makeText(this, "Unpaired", Toast.LENGTH_SHORT).show();
+                renderCurrentPage();
+            });
+            actions.addView(unpairBtn, unpairParams);
+        }
 
         pairCard.addView(actions, actionsParams);
         addCardToSubPage(pairCard, 14);
     }
 
-    // MARK: - Notifications Page
+    // MARK: - Notifications Page (Canonical home for Forwarded Apps + Notification Log + Test)
 
     private void renderNotificationsPage() {
         LinearLayout card = createCard();
         boolean hasListener = isNotificationListenerEnabled();
         if (!hasListener) {
             card.addView(createCaption(
-                    "Grant Notification access so Android notifications mirror to your Mac with icons, OTP copy, actions, and inline reply."));
+                    "Grant Notification access so notifications mirror to your Mac with icons, OTP copy, per-type filters, and Hang Up / Silence Ring for calls."));
             Button grantBtn = createPrimaryButton("Enable Notification Mirroring");
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
@@ -483,28 +582,78 @@ public class SettingsActivity extends Activity {
             card.addView(grantBtn, p);
         } else {
             int blocked = forwardSettings.getBlockedCount();
-            addMenuRow(card, "Forwarded apps",
-                    blocked == 0 ? "All apps are forwarded" : blocked + " apps are not forwarded",
-                    () -> navigateTo(Page.FORWARDED_APPS), true);
+            int customTypes = forwardSettings.getCustomizedTypeAppCount();
+            String sub = (blocked == 0 && customTypes == 0)
+                    ? "All apps & types forwarded (tap to filter)"
+                    : blocked + " app(s) muted · " + customTypes + " custom type filter(s)";
+            addMenuRow(card, "Forwarded apps", sub, () -> navigateTo(Page.FORWARDED_APPS), true);
+
+            int logCount = SentNotificationLog.snapshot().size();
+            addMenuRow(
+                    card,
+                    "Notification log",
+                    logCount == 0
+                            ? "In-memory only · no items this session"
+                            : logCount + " relayed title(s) this session",
+                    () -> navigateTo(Page.NOTIFICATION_LOG),
+                    true);
 
             Button testBtn = createPrimaryButton(getString(R.string.button_send_test));
             LinearLayout.LayoutParams testParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
-            testParams.topMargin = dp(12);
+            testParams.topMargin = dp(14);
             testBtn.setOnClickListener(view -> postTestNotification());
             card.addView(testBtn, testParams);
 
             TextView note = createCaption(
-                    "Posts a local test notification (with a sample OTP code) to confirm mirroring reaches your Mac.");
+                    "Posts a local test banner containing a sample OTP (482910) so you can verify mirroring and Copy code.");
             note.setPadding(0, dp(8), 0, 0);
             card.addView(note);
         }
         addCardToSubPage(card, 0);
     }
 
-    // MARK: - Forwarded Apps Page (modeled after vmd1/gossip NotificationAppsContent)
+    // MARK: - Notification Log Page (Moved out of Home into Settings -> Notifications -> Notification log)
+
+    private void renderNotificationLogPage() {
+        LinearLayout card = createCard();
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hint = createCaption(getString(R.string.section_sent_log_hint));
+        headerRow.addView(hint, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clearBtn = new TextView(this);
+        clearBtn.setText(R.string.button_clear_log);
+        clearBtn.setTextColor(getColor(R.color.pp_accent));
+        clearBtn.setTextSize(13.5f);
+        clearBtn.setTypeface(null, Typeface.BOLD);
+        clearBtn.setPadding(dp(10), dp(6), dp(4), dp(6));
+        clearBtn.setOnClickListener(view -> SentNotificationLog.clear());
+        headerRow.addView(clearBtn);
+        card.addView(headerRow);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        card.addView(container, lp);
+
+        activeLogContainer = container;
+        renderSentLogInto(container);
+        addCardToSubPage(card, 0);
+    }
+
+    // MARK: - Forwarded Apps Page (Per-App Master Switch + Expandable Per-Type Switches)
 
     private void renderForwardedAppsPage() {
+        TextView tip = createCaption(
+                "Turn off an entire app (e.g. Telegram) or tap any app row to pick exact types: Messages, Calls, Alerts, or Live progress.");
+        tip.setPadding(dp(2), 0, dp(2), dp(10));
+        subPageContainer.addView(tip);
+
         LinearLayout card = createCard();
         EditText searchInput = createInput("", getString(R.string.hint_search_apps));
         card.addView(searchInput, new LinearLayout.LayoutParams(
@@ -537,7 +686,8 @@ public class SettingsActivity extends Activity {
         card.addView(listContainer, listParams);
         addCardToSubPage(card, 0);
 
-        Runnable renderList = () -> {
+        Runnable[] renderRef = new Runnable[1];
+        renderRef[0] = () -> {
             if (cachedApps == null) return;
             String query = searchInput.getText().toString().trim().toLowerCase();
             Set<String> blocked = forwardSettings.getBlockedSnapshot();
@@ -552,12 +702,15 @@ public class SettingsActivity extends Activity {
                 }
             }
             summaryText.setText(allowedCount + " of " + cachedApps.size() + " apps forwarded");
-            allowAllBtn.setEnabled(!blocked.isEmpty());
-            allowAllBtn.setAlpha(blocked.isEmpty() ? 0.4f : 1f);
+            boolean anyCustom = !blocked.isEmpty() || forwardSettings.getCustomizedTypeAppCount() > 0;
+            allowAllBtn.setEnabled(anyCustom);
+            allowAllBtn.setAlpha(anyCustom ? 1f : 0.4f);
 
             listContainer.removeAllViews();
             int primary = getColor(R.color.pp_text_primary);
+            int secondary = getColor(R.color.pp_text_secondary);
             int stroke = getColor(R.color.pp_stroke);
+
             for (int i = 0; i < filtered.size(); i++) {
                 AppEntry app = filtered.get(i);
                 if (i > 0) {
@@ -566,73 +719,149 @@ public class SettingsActivity extends Activity {
                     listContainer.addView(divider, new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT, 1));
                 }
+
+                boolean appAllowed = !blocked.contains(app.packageName);
+                Set<String> blockedTypes = forwardSettings.getBlockedTypes(app.packageName);
+                boolean isExpanded = app.packageName.equals(expandedAppPackage);
+
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(0, dp(8), 0, dp(8));
+                row.setPadding(0, dp(10), 0, dp(10));
+                row.setOnClickListener(view -> {
+                    expandedAppPackage = isExpanded ? null : app.packageName;
+                    renderRef[0].run();
+                });
 
                 ImageView iconView = new ImageView(this);
                 if (app.icon != null) {
                     iconView.setImageDrawable(app.icon);
                 }
-                row.addView(iconView, new LinearLayout.LayoutParams(dp(34), dp(34)));
+                row.addView(iconView, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
-                TextView label = new TextView(this);
-                label.setText(app.label);
-                label.setTextColor(primary);
-                label.setTextSize(14f);
-                label.setSingleLine(true);
-                label.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout textCol = new LinearLayout(this);
+                textCol.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 labelParams.leftMargin = dp(12);
                 labelParams.rightMargin = dp(8);
-                row.addView(label, labelParams);
+
+                TextView label = new TextView(this);
+                label.setText(app.label);
+                label.setTextColor(primary);
+                label.setTextSize(14.5f);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                textCol.addView(label);
+
+                TextView meta = new TextView(this);
+                meta.setText(buildAppFilterSummary(appAllowed, blockedTypes, isExpanded));
+                meta.setTextColor(secondary);
+                meta.setTextSize(11.5f);
+                meta.setSingleLine(true);
+                textCol.addView(meta);
+                row.addView(textCol, labelParams);
 
                 Switch toggle = new Switch(this);
-                toggle.setChecked(!blocked.contains(app.packageName));
+                toggle.setChecked(appAllowed);
                 toggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
                     forwardSettings.setAllowed(app.packageName, isChecked);
                     PingPortListenerService.triggerSendActiveSnapshot();
-                    int remainingBlocked = forwardSettings.getBlockedCount();
-                    summaryText.setText((cachedApps.size() - remainingBlocked) + " of " + cachedApps.size() + " apps forwarded");
-                    allowAllBtn.setEnabled(remainingBlocked > 0);
-                    allowAllBtn.setAlpha(remainingBlocked == 0 ? 0.4f : 1f);
                     Toast.makeText(
                             this,
                             isChecked ? (app.label + " forwarded to Mac") : (app.label + " muted on Mac"),
                             Toast.LENGTH_SHORT).show();
+                    renderRef[0].run();
                 });
                 row.addView(toggle);
                 listContainer.addView(row);
+
+                if (isExpanded && appAllowed) {
+                    LinearLayout typesBox = new LinearLayout(this);
+                    typesBox.setOrientation(LinearLayout.VERTICAL);
+                    GradientDrawable boxBg = new GradientDrawable();
+                    boxBg.setCornerRadius(dp(16));
+                    boxBg.setColor(getColor(R.color.pp_surface_subtle));
+                    typesBox.setBackground(boxBg);
+                    typesBox.setPadding(dp(14), dp(6), dp(14), dp(6));
+                    LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    boxParams.bottomMargin = dp(10);
+
+                    for (int t = 0; t < NotificationForwardSettings.ALL_TYPES.length; t++) {
+                        String typeKey = NotificationForwardSettings.ALL_TYPES[t];
+                        LinearLayout tRow = new LinearLayout(this);
+                        tRow.setOrientation(LinearLayout.HORIZONTAL);
+                        tRow.setGravity(Gravity.CENTER_VERTICAL);
+                        tRow.setPadding(0, dp(5), 0, dp(5));
+
+                        TextView tLabel = new TextView(this);
+                        tLabel.setText(NotificationForwardSettings.typeLabel(typeKey));
+                        tLabel.setTextColor(primary);
+                        tLabel.setTextSize(13f);
+                        tRow.addView(tLabel, new LinearLayout.LayoutParams(
+                                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                        Switch tSwitch = new Switch(this);
+                        tSwitch.setChecked(!blockedTypes.contains(typeKey));
+                        tSwitch.setOnCheckedChangeListener((btn, checked) -> {
+                            forwardSettings.setTypeAllowed(app.packageName, typeKey, checked);
+                            PingPortListenerService.triggerSendActiveSnapshot();
+                            meta.setText(buildAppFilterSummary(
+                                    true, forwardSettings.getBlockedTypes(app.packageName), true));
+                        });
+                        tRow.addView(tSwitch);
+                        typesBox.addView(tRow);
+                    }
+                    listContainer.addView(typesBox, boxParams);
+                }
             }
         };
 
         allowAllBtn.setOnClickListener(view -> {
             forwardSettings.allowAll();
             PingPortListenerService.triggerSendActiveSnapshot();
-            renderList.run();
+            renderRef[0].run();
         });
 
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { renderList.run(); }
+            @Override public void afterTextChanged(Editable s) { renderRef[0].run(); }
         });
 
         if (cachedApps != null) {
-            renderList.run();
+            renderRef[0].run();
         } else {
             appLoaderExecutor.execute(() -> {
                 List<AppEntry> loaded = loadLaunchableApps();
                 runOnUiThread(() -> {
                     cachedApps = loaded;
                     if (currentPage == Page.FORWARDED_APPS) {
-                        renderList.run();
+                        renderRef[0].run();
                     }
                 });
             });
         }
+    }
+
+    private String buildAppFilterSummary(boolean appAllowed, Set<String> blockedTypes, boolean isExpanded) {
+        if (!appAllowed) {
+            return "Muted — won't reach Mac";
+        }
+        if (blockedTypes.isEmpty()) {
+            return isExpanded ? "All types allowed" : "All types · tap to customize";
+        }
+        StringBuilder sb = new StringBuilder("Muted: ");
+        boolean first = true;
+        for (String typeKey : NotificationForwardSettings.ALL_TYPES) {
+            if (blockedTypes.contains(typeKey)) {
+                if (!first) sb.append(", ");
+                sb.append(NotificationForwardSettings.shortTypeLabel(typeKey));
+                first = false;
+            }
+        }
+        return sb.toString();
     }
 
     private List<AppEntry> loadLaunchableApps() {
@@ -659,35 +888,25 @@ public class SettingsActivity extends Activity {
         return entries;
     }
 
-    // MARK: - Features Page
+    // MARK: - Features Page (Clean — zero redundant Forwarded Apps link)
 
     private void renderFeaturesPage() {
         LinearLayout card = createCard();
         addSwitchRow(card,
                 getString(R.string.switch_notifications_sync),
-                "Mirror notifications from this phone to your Mac with icons, OTP copy, actions, and inline reply.",
+                "Mirrors notifications to your Mac with icons, OTP copy, smart replies, inline reply, and incoming call Hang Up / Silence Ring.",
                 store.isNotificationsEnabled(),
                 enabled -> {
                     store.setNotificationsEnabled(enabled);
                     if (enabled) {
                         PingPortListenerService.triggerSendActiveSnapshot();
                     }
-                    renderCurrentPage();
                 },
-                true);
-
-        int blocked = forwardSettings.getBlockedCount();
-        addMenuRow(card,
-                "Choose forwarded apps",
-                blocked == 0
-                        ? "All apps are forwarded (tap to mute Telegram, WhatsApp, etc.)"
-                        : blocked + " app(s) muted on Mac — tap to change",
-                () -> navigateTo(Page.FORWARDED_APPS),
                 true);
 
         addSwitchRow(card,
                 getString(R.string.switch_dnd_sync),
-                "Keep Do Not Disturb matched between this phone and your Mac.",
+                "Keeps Do Not Disturb matched both ways using logical versioning (tie = DND on) with echo cooldown so toggles never loop.",
                 store.isDndSyncEnabled(),
                 enabled -> {
                     store.setDndSyncEnabled(enabled);
@@ -699,7 +918,7 @@ public class SettingsActivity extends Activity {
         addCardToSubPage(card, 0);
 
         TextView note = createCaption(
-                "Changes here apply only to this phone. Turning an app off stops its notifications from reaching your Mac immediately — useful for apps you already use on Mac (like Telegram).");
+                "To mute specific apps or notification types, open Settings → Notifications → Forwarded apps.");
         note.setPadding(dp(4), dp(10), dp(4), 0);
         subPageContainer.addView(note);
     }
@@ -715,10 +934,9 @@ public class SettingsActivity extends Activity {
         boolean hasPostNotif = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 == PackageManager.PERMISSION_GRANTED;
 
-        permCard.addView(createCaption(
-                "Notification access: " + (hasListener ? "granted" : "missing")
-                        + "\nDo Not Disturb access: " + (hasPolicy ? "granted" : "missing")
-                        + "\nPost notifications (test button): " + (hasPostNotif ? "granted" : "optional")));
+        addStatusRow(permCard, "Notification access", hasListener ? "Granted" : "Missing", hasListener, true);
+        addStatusRow(permCard, "Do Not Disturb access", hasPolicy ? "Granted" : "Missing", hasPolicy, true);
+        addStatusRow(permCard, "Post notifications (test)", hasPostNotif ? "Granted" : "Optional", hasPostNotif, false);
 
         Button listenerBtn = createTonalButton(getString(R.string.button_grant_listener), getColor(R.color.pp_text_primary));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -734,7 +952,7 @@ public class SettingsActivity extends Activity {
         dndBtn.setOnClickListener(view -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
         permCard.addView(dndBtn, dpParams);
 
-        if (!hasPostNotif) {
+        if (!hasPostNotif && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             Button postBtn = createTonalButton(getString(R.string.button_grant_post_notif), getColor(R.color.pp_accent));
             LinearLayout.LayoutParams postParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
@@ -746,13 +964,13 @@ public class SettingsActivity extends Activity {
         addCardToSubPage(permCard, 0);
 
         LinearLayout batteryCard = createCard();
-        batteryCard.addView(createSectionTitle("Keeping PingPort Running"));
+        batteryCard.addView(createSectionTitle("Background Reliability"));
         boolean exempt = BackgroundHealth.isBatteryOptimizationExempt(this);
         StringBuilder healthMsg = new StringBuilder(exempt
-                ? "Battery optimisation is unrestricted for PingPort, so Android won't put it to sleep."
+                ? "Battery optimisation is unrestricted for PingPort."
                 : "Android may pause PingPort in the background. Set battery usage to Unrestricted.");
         if (BackgroundHealth.isXiaomiOrPoco()) {
-            healthMsg.append("\n\nHyperOS / POCO tip: App info → Battery saver → No restrictions, and enable Autostart so sync stays live after screen-off and reboot.");
+            healthMsg.append("\n\nHyperOS / POCO tip: App info → Battery saver → No restrictions, and enable Autostart.");
         } else if (BackgroundHealth.isSamsung()) {
             healthMsg.append("\n\nSamsung tip: Exclude PingPort from Sleeping apps / Deep sleeping apps.");
         }
@@ -771,17 +989,87 @@ public class SettingsActivity extends Activity {
         LinearLayout displayCard = createCard();
         addSwitchRow(displayCard,
                 getString(R.string.switch_app_drawer),
-                "Hide to use PingPort only from the Quick Settings tile.",
+                "Hide to control PingPort from the Quick Settings tile only.",
                 isLauncherAliasEnabled(),
                 this::setLauncherAliasEnabled,
                 false);
         addCardToSubPage(displayCard, 14);
     }
 
+    // MARK: - About & Updates Page
+
+    private void renderAboutPage() {
+        LinearLayout card = createCard();
+        card.addView(createSectionTitle("PingPort"));
+        TextView info = createCaption(
+                "Version " + CURRENT_VERSION + " (arm64-v8a)\n"
+                        + "Private, end-to-end encrypted Android ↔ macOS notification relay and Do Not Disturb sync over local Wi-Fi.\n"
+                        + "Apache-2.0 License · zero cloud, zero tracking.");
+        info.setPadding(0, dp(6), 0, 0);
+        card.addView(info);
+
+        Button checkBtn = createPrimaryButton("Check for updates");
+        LinearLayout.LayoutParams cParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        cParams.topMargin = dp(14);
+        checkBtn.setOnClickListener(view -> checkUpdates(true));
+        card.addView(checkBtn, cParams);
+
+        Button githubBtn = createTonalButton("Open GitHub repository", getColor(R.color.pp_accent));
+        LinearLayout.LayoutParams gParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        gParams.topMargin = dp(8);
+        githubBtn.setOnClickListener(view -> openUrl(UpdateChecker.REPOSITORY_URL));
+        card.addView(githubBtn, gParams);
+
+        if (availableUpdate != null) {
+            Button dlBtn = createTonalButton(
+                    "Download PingPort " + availableUpdate.version, getColor(R.color.pp_success));
+            LinearLayout.LayoutParams dParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+            dParams.topMargin = dp(8);
+            dlBtn.setOnClickListener(view -> openUrl(availableUpdate.downloadUrl));
+            card.addView(dlBtn, dParams);
+        }
+        addCardToSubPage(card, 0);
+    }
+
     // MARK: - Actions
 
+    private void checkUpdates(boolean force) {
+        if (force) {
+            Toast.makeText(this, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show();
+        }
+        UpdateChecker.checkAsync(this, CURRENT_VERSION, force, (update, error) -> runOnUiThread(() -> {
+            if (error != null) {
+                Toast.makeText(this, error, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            availableUpdate = update;
+            if (update != null) {
+                Toast.makeText(this, "Update available: PingPort " + update.version, Toast.LENGTH_LONG).show();
+            } else if (force) {
+                Toast.makeText(this, "You are on the latest version (v" + CURRENT_VERSION + ")", Toast.LENGTH_SHORT).show();
+            }
+            if (currentPage == Page.HOME) {
+                refreshHome();
+            } else if (currentPage == Page.ABOUT) {
+                renderCurrentPage();
+            }
+        }));
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (RuntimeException exception) {
+            Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void postTestNotification() {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_POST_NOTIFICATIONS);
             Toast.makeText(this, "Allow notifications, then tap Send Test Notification again.", Toast.LENGTH_LONG).show();
             return;
@@ -810,7 +1098,7 @@ public class SettingsActivity extends Activity {
         permissionPromptShownThisSession = true;
 
         String message = !hasListener
-                ? "PingPort needs Notification access to mirror notifications to your Mac and keep Do Not Disturb in sync. (On Android 14+/HyperOS this also enables Modes/DND access automatically.)"
+                ? "PingPort needs Notification access to mirror notifications to your Mac and keep Do Not Disturb in sync."
                 : "PingPort needs Do Not Disturb access to switch DND when your Mac changes Focus.";
         Intent targetIntent = !hasListener
                 ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
@@ -895,7 +1183,7 @@ public class SettingsActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
         return card;
     }
 
@@ -910,7 +1198,7 @@ public class SettingsActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextColor(getColor(R.color.pp_text_primary));
-        view.setTextSize(15f);
+        view.setTextSize(15.5f);
         view.setTypeface(null, Typeface.BOLD);
         return view;
     }
@@ -920,7 +1208,7 @@ public class SettingsActivity extends Activity {
         view.setText(text);
         view.setTextColor(getColor(R.color.pp_text_secondary));
         view.setTextSize(12.5f);
-        view.setLineSpacing(0f, 1.3f);
+        view.setLineSpacing(0f, 1.35f);
         return view;
     }
 
@@ -930,7 +1218,7 @@ public class SettingsActivity extends Activity {
         input.setText(value);
         input.setHint(hint);
         input.setSingleLine(true);
-        input.setPadding(dp(12), 0, dp(12), 0);
+        input.setPadding(dp(14), 0, dp(14), 0);
         input.setTextColor(getColor(R.color.pp_text_primary));
         input.setHintTextColor(getColor(R.color.pp_text_secondary));
         input.setTextSize(14f);
@@ -943,7 +1231,7 @@ public class SettingsActivity extends Activity {
         button.setStateListAnimator(null);
         button.setAllCaps(false);
         button.setText(text);
-        button.setTextColor(0xFFFFFFFF);
+        button.setTextColor(getColor(R.color.pp_on_accent));
         button.setTextSize(14f);
         button.setTypeface(null, Typeface.BOLD);
         return button;
@@ -960,6 +1248,38 @@ public class SettingsActivity extends Activity {
         return button;
     }
 
+    private void addStatusRow(LinearLayout parent, String label, String badge, boolean ok, boolean showDivider) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        TextView labelView = new TextView(this);
+        labelView.setText(label);
+        labelView.setTextColor(getColor(R.color.pp_text_primary));
+        labelView.setTextSize(14f);
+        row.addView(labelView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pill = new TextView(this);
+        pill.setText(badge);
+        pill.setTextSize(11.5f);
+        pill.setTypeface(null, Typeface.BOLD);
+        pill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tintPill(
+                pill,
+                getColor(ok ? R.color.pp_success_soft : R.color.pp_warning_soft),
+                getColor(ok ? R.color.pp_success : R.color.pp_warning));
+        row.addView(pill);
+        parent.addView(row);
+
+        if (showDivider) {
+            View divider = new View(this);
+            divider.setBackgroundColor(getColor(R.color.pp_stroke));
+            parent.addView(divider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        }
+    }
+
     private void addMenuRow(
             LinearLayout parent,
             String title,
@@ -969,7 +1289,7 @@ public class SettingsActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(12), 0, dp(12));
+        row.setPadding(0, dp(13), 0, dp(13));
         row.setOnClickListener(view -> onClick.run());
 
         LinearLayout textCol = new LinearLayout(this);
@@ -1069,8 +1389,8 @@ public class SettingsActivity extends Activity {
         pill.setTextColor(textColor);
     }
 
-    private void renderSentLog() {
-        sentLogContainer.removeAllViews();
+    private void renderSentLogInto(LinearLayout container) {
+        container.removeAllViews();
         List<SentNotificationLog.Entry> entries = SentNotificationLog.snapshot();
         if (entries.isEmpty()) {
             TextView emptyView = new TextView(this);
@@ -1078,7 +1398,7 @@ public class SettingsActivity extends Activity {
             emptyView.setTextColor(getColor(R.color.pp_text_secondary));
             emptyView.setTextSize(13f);
             emptyView.setPadding(0, dp(4), 0, dp(4));
-            sentLogContainer.addView(emptyView);
+            container.addView(emptyView);
             return;
         }
 
@@ -1096,7 +1416,7 @@ public class SettingsActivity extends Activity {
                 LinearLayout.LayoutParams dividerParams =
                         new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1);
                 dividerParams.setMargins(0, dp(6), 0, dp(6));
-                sentLogContainer.addView(divider, dividerParams);
+                container.addView(divider, dividerParams);
             }
 
             LinearLayout row = new LinearLayout(this);
@@ -1132,7 +1452,7 @@ public class SettingsActivity extends Activity {
 
             row.addView(leftColumn);
             row.addView(metaView);
-            sentLogContainer.addView(row);
+            container.addView(row);
         }
     }
 

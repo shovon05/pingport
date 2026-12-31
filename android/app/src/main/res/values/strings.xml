@@ -7,11 +7,11 @@
     <string name="heading_title">PingPort</string>
     <string name="heading_subtitle">Private notifications. Unified focus.</string>
     <string name="section_device">Device Identity</string>
-    <string name="hint_device_name">Phone name (e.g. My phone)</string>
+    <string name="hint_device_name">Phone name (e.g. POCO F6)</string>
     <string name="button_save">Save</string>
     <string name="section_permissions">Permissions &amp; Battery</string>
     <string name="section_pairing">Devices &amp; Pairing</string>
-    <string name="section_sent_log">Sent to Mac</string>
+    <string name="section_sent_log">Notification Log</string>
     <string name="section_sent_log_hint">In-memory only · titles only · cleared on restart</string>
     <string name="sent_log_empty">No notifications relayed yet this session.</string>
     <string name="button_clear_log">Clear</string>
@@ -24,8 +24,6 @@
     <string name="button_paste_clipboard">Paste code</string>
     <string name="button_paste_pair">Pair</string>
     <string name="hint_pairing_code">pingport1:...</string>
-    <string name="pairing_waiting">Waiting for the Mac</string>
-    <string name="pairing_waiting_hint">If this does not change, show a new QR code on the Mac and scan it.</string>
     <string name="button_pause">Pause sync</string>
     <string name="button_resume">Resume sync</string>
     <string name="button_unpair">Unpair</string>
@@ -34,5 +32,8 @@
     <string name="switch_notifications_sync">Notification mirroring</string>
     <string name="switch_dnd_sync">Do Not Disturb sync</string>
     <string name="hint_search_apps">Search apps</string>
-    <string name="version_label">PingPort 1.2.1</string>
+    <string name="pairing_waiting">Waiting for Mac</string>
+    <string name="pairing_waiting_hint">Pairing saved — waiting for first sync with Mac</string>
+    <string name="version_label">PingPort 1.3.0 (arm64-v8a)</string>
+    <string name="github_url">https://github.com/shovon05/pingport</string>
 </resources>

@@ -103,6 +103,20 @@ public class NotificationSupportTest {
         assertEquals(
                 active,
                 FrameCodec.decode(activeFrame, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey(), 6L));
+
+        ProtocolMessage silence = ProtocolMessage.notificationCallControl(
+                9L, "0|com.whatsapp|7", "silence", "call-1");
+        byte[] silenceFrame = FrameCodec.encode(silence, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey());
+        assertEquals(
+                silence,
+                FrameCodec.decode(silenceFrame, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), 5L));
+
+        try {
+            ProtocolMessage.notificationCallControl(10L, "0|com.whatsapp|7", "answer", "call-2");
+            throw new AssertionError("Expected answer control to be rejected");
+        } catch (com.shovon05.pingport.protocol.ProtocolException expected) {
+            // Expected: Mac cannot answer calls.
+        }
     }
 
     @Test
@@ -110,8 +124,11 @@ public class NotificationSupportTest {
         assertEquals("482910", OneTimeCode.detect("Bank", "Your OTP code is 482910"));
         assertEquals("123456", OneTimeCode.detect("Google", "G-123456 is your verification code"));
         assertEquals("123456", OneTimeCode.detect("Login", "Use 123-456 to sign in"));
+        assertEquals("847291", OneTimeCode.detect("Auth", "Your code: 847291"));
+        assertEquals("9944", OneTimeCode.detect("2FA", "Use OTP 9944 to verify"));
         assertEquals(null, OneTimeCode.detect("Security", "Paid $1200 for subscription"));
         assertEquals(null, OneTimeCode.detect("Confirm", "Meeting at 1030 AM"));
+        assertEquals(null, OneTimeCode.detect("Confirm", "5:30 PM reminder"));
         assertEquals(null, OneTimeCode.detect("Order", "Order #123456 shipped"));
     }
 

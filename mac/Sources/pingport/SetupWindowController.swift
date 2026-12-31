@@ -3,12 +3,11 @@ import Foundation
 import Observation
 import PingPortProtocol
 import SwiftUI
-import UserNotifications
+@preconcurrency import UserNotifications
 
 enum SetupTab: String, CaseIterable, Identifiable {
     case status = "Status"
     case dnd = "DND Setup"
-    case pairing = "Pairing"
 
     var id: String { rawValue }
 }
@@ -18,6 +17,9 @@ enum SetupTab: String, CaseIterable, Identifiable {
 final class SetupViewModel {
     var selectedTab: SetupTab = .status
     var deviceName: String = ""
+    var editableDeviceName: String = ""
+    var isEditingDeviceName: Bool = false
+    var isPairingExpanded: Bool = false
     var peerName: String?
     var peerHost: String?
     var isPaired: Bool = false
@@ -25,6 +27,7 @@ final class SetupViewModel {
     var isDndOn: Bool = false
     var notificationsEnabled: Bool = true
     var dndSyncEnabled: Bool = true
+    var isMenuBarEnabled: Bool = true
     var lastSyncText: String = "Never"
     var relayedCount: Int = 0
     var notificationsAllowed: Bool = false
@@ -32,18 +35,26 @@ final class SetupViewModel {
     var isBundled: Bool = false
     var hasShortcutOn: Bool = false
     var hasShortcutOff: Bool = false
+    var shortcutWarning: String?
     var pairingString: String?
     var pairingQrImage: NSImage?
     var statusNotice: String?
 
+    var availableUpdate: AvailableUpdate?
+    var isCheckingUpdate: Bool = false
+    var isInstallingUpdate: Bool = false
+
     var onRefreshRequested: (() -> Void)?
     var onSaveDeviceName: ((String) -> Void)?
     var onSetFeatureEnabled: ((SyncFeature, Bool) -> Void)?
+    var onSetMenuBarEnabled: ((Bool) -> Void)?
     var onRequestNotifications: (() -> Void)?
     var onGeneratePairing: (() -> String?)?
     var onTogglePause: (() -> Void)?
     var onUnpair: (() -> Void)?
     var onOpenLogs: (() -> Void)?
+    var onCheckUpdates: ((Bool) -> Void)?
+    var onInstallUpdate: ((AvailableUpdate) -> Void)?
 
     func applySnapshot(
         deviceName: String,
@@ -54,21 +65,31 @@ final class SetupViewModel {
         isDndOn: Bool,
         notificationsEnabled: Bool,
         dndSyncEnabled: Bool,
+        isMenuBarEnabled: Bool,
         lastSyncText: String,
         relayedCount: Int,
-        isBundled: Bool
+        isBundled: Bool,
+        shortcutWarning: String?
     ) {
         self.deviceName = deviceName
+        if !isEditingDeviceName {
+            self.editableDeviceName = deviceName
+        }
         self.peerName = peerName
         self.peerHost = peerHost
         self.isPaired = isPaired
+        if !isPaired {
+            self.isPairingExpanded = true
+        }
         self.isPaused = isPaused
         self.isDndOn = isDndOn
         self.notificationsEnabled = notificationsEnabled
         self.dndSyncEnabled = dndSyncEnabled
+        self.isMenuBarEnabled = isMenuBarEnabled
         self.lastSyncText = lastSyncText
         self.relayedCount = relayedCount
         self.isBundled = isBundled
+        self.shortcutWarning = shortcutWarning
     }
 
     func generateNewQr() {
@@ -78,6 +99,7 @@ final class SetupViewModel {
         }
         pairingString = raw
         pairingQrImage = TerminalQrCode.renderImage(text: raw, scale: 8)
+        isPairingExpanded = true
         statusNotice = "QR valid for 2 minutes. Scan from PingPort on Android."
     }
 
@@ -130,8 +152,6 @@ private struct SetupWindowView: View {
                         statusTab
                     case .dnd:
                         dndSetupTab
-                    case .pairing:
-                        pairingTab
                     }
                 }
                 .padding(20)
@@ -156,7 +176,7 @@ private struct SetupWindowView: View {
                 .padding(.vertical, 8)
             }
         }
-        .frame(minWidth: 460, idealWidth: 480, minHeight: 560, idealHeight: 620)
+        .frame(minWidth: 460, idealWidth: 480, minHeight: 580, idealHeight: 650)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -203,12 +223,20 @@ private struct SetupWindowView: View {
         return "Paired"
     }
 
-    // MARK: - Status Tab
+    // MARK: - Status Tab (Merged Status + Pairing)
 
     private var statusTab: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let update = viewModel.availableUpdate {
+                updateBannerCard(update)
+            }
+
             if !viewModel.isBundled || (viewModel.notificationStatusKnown && !viewModel.notificationsAllowed) {
                 notificationWarningCard
+            }
+
+            if let warning = viewModel.shortcutWarning {
+                shortcutWarningCard(warning)
             }
 
             GroupBox("Trusted Device") {
@@ -224,37 +252,105 @@ private struct SetupWindowView: View {
                             Text(
                                 viewModel.isPaired
                                     ? (viewModel.peerHost.map { "Direct Wi-Fi · \($0)" } ?? "Waiting for next phone message")
-                                    : "Open the Pairing tab to scan the QR code from your phone."
+                                    : "Expand Pair a Device below to scan the QR code."
                             )
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if !viewModel.isPaired {
-                            Button("Pair…") {
-                                viewModel.selectedTab = .pairing
-                                if viewModel.pairingQrImage == nil {
-                                    viewModel.generateNewQr()
-                                }
+                        if viewModel.isPaired {
+                            Button("Unpair", role: .destructive) {
+                                viewModel.onUnpair?()
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                     }
 
                     Divider()
 
+                    // Mac name displayed cleanly with a pencil button for inline editing.
                     HStack(spacing: 8) {
                         Text("This Mac")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("Mac name", text: $viewModel.deviceName)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Save") {
-                            viewModel.onSaveDeviceName?(viewModel.deviceName)
-                            viewModel.statusNotice = "Saved Mac name."
+
+                        if viewModel.isEditingDeviceName {
+                            TextField("Mac name", text: $viewModel.editableDeviceName)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { commitDeviceNameEdit() }
+                            Button("Save") {
+                                commitDeviceNameEdit()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            Button("Cancel") {
+                                viewModel.editableDeviceName = viewModel.deviceName
+                                viewModel.isEditingDeviceName = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        } else {
+                            Text(viewModel.deviceName)
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Button {
+                                viewModel.editableDeviceName = viewModel.deviceName
+                                viewModel.isEditingDeviceName = true
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Rename this Mac")
                         }
-                        .buttonStyle(.bordered)
                     }
+
+                    Divider()
+
+                    // Pairing merged cleanly right inside Status.
+                    DisclosureGroup(
+                        viewModel.isPaired ? "Pair a new device" : "Pair your Android phone",
+                        isExpanded: $viewModel.isPairingExpanded
+                    ) {
+                        VStack(spacing: 10) {
+                            Text("1. Click Generate QR below.\n2. On Android PingPort, open Settings → Devices & Pairing → Scan QR code.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if let qrImage = viewModel.pairingQrImage {
+                                Image(nsImage: qrImage)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: 210, height: 210)
+                                    .padding(14)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Text("Valid for 2 minutes. Keep this code private.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            HStack(spacing: 8) {
+                                Button(viewModel.pairingQrImage == nil ? "Generate QR Code" : "Refresh QR Code") {
+                                    viewModel.generateNewQr()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+
+                                if let pairingString = viewModel.pairingString {
+                                    Button("Copy Code") {
+                                        viewModel.copyToClipboard(pairingString, notice: "Pairing code copied (keep private).")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                    }
+                    .font(.subheadline.weight(.medium))
                 }
                 .padding(.top, 4)
             }
@@ -268,10 +364,10 @@ private struct SetupWindowView: View {
                             viewModel.onSetFeatureEnabled?(.notifications, value)
                         }
                     )) {
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(SyncFeature.notifications.title)
                                 .font(.subheadline.weight(.medium))
-                            Text(SyncFeature.notifications.detail)
+                            Text("Mirrors phone notifications over local encrypted Wi-Fi with icons, OTP copy, smart replies, inline reply, and incoming call Hang Up / Silence Ring.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -286,10 +382,31 @@ private struct SetupWindowView: View {
                             viewModel.onSetFeatureEnabled?(.dnd, value)
                         }
                     )) {
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(SyncFeature.dnd.title)
                                 .font(.subheadline.weight(.medium))
-                            Text(SyncFeature.dnd.detail)
+                            Text("Keeps Focus / Do Not Disturb matched both ways using logical versioning (tie = DND on) with echo guards so toggles never loop.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: Binding(
+                        get: { viewModel.isMenuBarEnabled },
+                        set: { value in
+                            viewModel.isMenuBarEnabled = value
+                            viewModel.onSetMenuBarEnabled?(value)
+                            viewModel.statusNotice = value
+                                ? "Menu bar icon shown."
+                                : "Menu bar icon hidden. Open PingPort from Applications anytime."
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Show menu bar icon")
+                                .font(.subheadline.weight(.medium))
+                            Text("Keep the PingPort icon visible in the top macOS status bar for quick pause and status.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -298,82 +415,135 @@ private struct SetupWindowView: View {
                 .padding(.top, 4)
             }
 
+            // Compact 2x2 Sync Summary
             GroupBox("Sync Summary") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Last known DND")
-                            .font(.subheadline)
-                        Spacer()
-                        Text(viewModel.isDndOn ? "On" : "Off")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(viewModel.isDndOn ? Color.accentColor : .secondary)
-                    }
-                    HStack {
-                        Text("Notifications relayed (this session)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(viewModel.relayedCount)")
-                            .font(.caption.weight(.medium))
-                    }
-                    HStack {
-                        Text("DND Shortcuts")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(
-                            (viewModel.hasShortcutOn && viewModel.hasShortcutOff)
-                                ? "Ready"
-                                : "Setup needed"
+                VStack(alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        summaryTile(title: "Last known DND", value: viewModel.isDndOn ? "On" : "Off", tint: viewModel.isDndOn ? .accentColor : .secondary)
+                        summaryTile(title: "Relayed", value: "\(viewModel.relayedCount)", tint: .primary)
+                        summaryTile(
+                            title: "Shortcuts",
+                            value: (viewModel.hasShortcutOn && viewModel.hasShortcutOff) ? "Ready" : "Setup needed",
+                            tint: (viewModel.hasShortcutOn && viewModel.hasShortcutOff) ? .green : .orange
                         )
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(
-                            (viewModel.hasShortcutOn && viewModel.hasShortcutOff) ? Color.green : Color.orange
+                        summaryTile(
+                            title: "Sync",
+                            value: viewModel.isPaused ? "Paused" : "Active",
+                            tint: viewModel.isPaused ? .orange : .green
                         )
                     }
-                    Text("Last sync: \(viewModel.lastSyncText)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Note: macOS has no public API to read Focus state; DND value is last known on disk.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
 
-                    Divider()
+                    Text("Last sync: \(viewModel.lastSyncText)  ·  macOS Focus value is last known on disk.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
 
                     HStack(spacing: 8) {
-                        Button(viewModel.isPaused ? "Resume Sync" : "Pause Sync") {
+                        Button(viewModel.isPaused ? "Resume" : "Pause") {
                             viewModel.onTogglePause?()
                         }
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
 
-                        Button("Open Log") {
+                        Button("Log") {
                             viewModel.onOpenLogs?()
                         }
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button(viewModel.isCheckingUpdate ? "Checking…" : "Check Updates") {
+                            viewModel.onCheckUpdates?(true)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(viewModel.isCheckingUpdate)
+
+                        Spacer()
 
                         Button("Refresh") {
                             viewModel.onRefreshRequested?()
                         }
                         .buttonStyle(.borderless)
-
-                        Spacer()
-
-                        if viewModel.isPaired {
-                            Button("Unpair", role: .destructive) {
-                                viewModel.onUnpair?()
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        .controlSize(.small)
                     }
                 }
                 .padding(.top, 4)
             }
 
-            Text("PingPort 1.2.2 (arm64 · Apple Silicon)")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .center)
+            HStack(spacing: 6) {
+                Spacer()
+                Text("PingPort \(UpdateChecker.currentVersion) (arm64 · Apple Silicon) ·")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Link("GitHub", destination: UpdateChecker.repositoryUrl)
+                    .font(.caption2.weight(.medium))
+                Spacer()
+            }
         }
+    }
+
+    private func commitDeviceNameEdit() {
+        let trimmed = viewModel.editableDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        viewModel.deviceName = trimmed
+        viewModel.isEditingDeviceName = false
+        viewModel.onSaveDeviceName?(trimmed)
+        viewModel.statusNotice = "Saved Mac name."
+    }
+
+    private func summaryTile(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func updateBannerCard(_ update: AvailableUpdate) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("PingPort \(update.version) is available")
+                    .font(.subheadline.weight(.semibold))
+                Text("Verified with SHA-256 from GitHub Releases.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(viewModel.isInstallingUpdate ? "Updating…" : "Update Now") {
+                viewModel.onInstallUpdate?(update)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(viewModel.isInstallingUpdate)
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func shortcutWarningCard(_ warning: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.orange)
+            Text(warning)
+                .font(.caption)
+            Spacer()
+            Button("Open DND Setup") {
+                viewModel.selectedTab = .dnd
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var notificationWarningCard: some View {
@@ -386,7 +556,7 @@ private struct SetupWindowView: View {
                     .foregroundStyle(.red)
                 Text(
                     !viewModel.isBundled
-                        ? "Open /Applications/PingPort.app so macOS can show banners, OTP Copy buttons, and inline Reply."
+                        ? "Open /Applications/PingPort.app so macOS can show banners, OTP Copy buttons, call controls, and inline Reply."
                         : "Mirrored notifications fail silently until allowed in System Settings."
                 )
                 .font(.caption)
@@ -397,7 +567,7 @@ private struct SetupWindowView: View {
                             viewModel.onRequestNotifications?()
                         }
                         .buttonStyle(.borderedProminent)
-                        Button("Open Notification Settings…") {
+                        Button("Open Settings…") {
                             viewModel.openNotificationSettings()
                         }
                         .buttonStyle(.bordered)
@@ -411,10 +581,14 @@ private struct SetupWindowView: View {
         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: - DND Setup Tab (simplified with copy-paste Shortcuts prompts)
+    // MARK: - DND Setup Tab (Simplified, Zero Confusing CLI)
 
     private var dndSetupTab: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Text("Apple does not let macOS apps read or switch Focus directly. Set these four items once in Apple's Shortcuts app so DND stays matched both ways.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
             GroupBox("Shortcuts Status") {
                 VStack(alignment: .leading, spacing: 8) {
                     shortcutStatusRow(name: "PingPort On", ready: viewModel.hasShortcutOn)
@@ -438,46 +612,39 @@ private struct SetupWindowView: View {
             GroupBox("Quick Setup Prompts (Paste in Shortcuts AI / Siri)") {
                 VStack(alignment: .leading, spacing: 10) {
                     promptCard(
-                        title: "1. Shortcut: PingPort On",
+                        title: "1. Shortcut: PingPort On (Phone → Mac)",
                         prompt: "Create a shortcut named \"PingPort On\" that turns Do Not Disturb on until turned off."
                     )
                     promptCard(
-                        title: "2. Shortcut: PingPort Off",
+                        title: "2. Shortcut: PingPort Off (Phone → Mac)",
                         prompt: "Create a shortcut named \"PingPort Off\" that turns Do Not Disturb off."
                     )
                     promptCard(
-                        title: "3. Automation: When DND Turns On",
+                        title: "3. Automation: When DND Turns On (Mac → Phone)",
                         prompt: "Create an automation that runs immediately when Do Not Disturb turns on and opens URL pingport://dnd?state=on"
                     )
                     promptCard(
-                        title: "4. Automation: When DND Turns Off",
+                        title: "4. Automation: When DND Turns Off (Mac → Phone)",
                         prompt: "Create an automation that runs immediately when Do Not Disturb turns off and opens URL pingport://dnd?state=off"
                     )
                 }
                 .padding(.top, 4)
             }
 
-            DisclosureGroup("Manual steps & CLI alternative") {
+            DisclosureGroup("Manual steps (no AI)") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Automations (choose Run Immediately):")
+                    Text("Automations tab → + → Do Not Disturb → Run Immediately → Open URL:")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     copyRow("pingport://dnd?state=on", notice: "Copied: pingport://dnd?state=on")
                     copyRow("pingport://dnd?state=off", notice: "Copied: pingport://dnd?state=off")
 
-                    Text("Shortcuts (single Set Focus action):")
+                    Text("All Shortcuts → + → single Set Focus action named exactly:")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
                     copyRow("PingPort On", notice: "Copied: PingPort On")
                     copyRow("PingPort Off", notice: "Copied: PingPort Off")
-
-                    Text("Optional Run Shell Script fallback:")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report on", notice: "Copied CLI report on")
-                    copyRow("/Applications/PingPort.app/Contents/MacOS/pingport report off", notice: "Copied CLI report off")
                 }
                 .padding(.top, 8)
             }
@@ -493,7 +660,7 @@ private struct SetupWindowView: View {
                     .font(.caption.weight(.semibold))
                 Spacer()
                 Button("Copy Prompt") {
-                    viewModel.copyToClipboard(prompt, notice: "Copied prompt: \(title)")
+                    viewModel.copyToClipboard(prompt, notice: "Copied: \(title)")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -539,49 +706,6 @@ private struct SetupWindowView: View {
                 .foregroundStyle(ready ? Color.green : Color.orange)
         }
     }
-
-    // MARK: - Pairing Tab
-
-    private var pairingTab: some View {
-        VStack(spacing: 14) {
-            Text(viewModel.isPaired ? "Pair a Replacement Phone" : "Scan with PingPort on Android")
-                .font(.headline)
-
-            if let qrImage = viewModel.pairingQrImage {
-                Image(nsImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 240, height: 240)
-                    .padding(16)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                Text("Valid for 2 minutes. Keep the pairing code private.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Generate a fresh QR code to pair over local Wi-Fi with end-to-end encryption.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 28)
-            }
-
-            HStack(spacing: 10) {
-                Button(viewModel.pairingQrImage == nil ? "Generate QR Code" : "Refresh QR Code") {
-                    viewModel.generateNewQr()
-                }
-                .buttonStyle(.borderedProminent)
-
-                if let pairingString = viewModel.pairingString {
-                    Button("Copy Code") {
-                        viewModel.copyToClipboard(pairingString, notice: "Pairing code copied (keep private).")
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
 }
 
 @MainActor
@@ -593,7 +717,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         if window == nil {
             let hostingView = NSHostingView(rootView: SetupWindowView(viewModel: viewModel))
             let newWindow = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 620),
+                contentRect: NSRect(x: 0, y: 0, width: 480, height: 650),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
@@ -608,9 +732,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
         viewModel.selectedTab = tab
         viewModel.onRefreshRequested?()
-        if generateQrIfUnpaired && !viewModel.isPaired && viewModel.pairingQrImage == nil {
-            viewModel.selectedTab = .pairing
-            viewModel.generateNewQr()
+        if generateQrIfUnpaired && !viewModel.isPaired {
+            viewModel.isPairingExpanded = true
+            if viewModel.pairingQrImage == nil {
+                viewModel.generateNewQr()
+            }
         }
 
         NSApplication.shared.setActivationPolicy(.regular)
@@ -619,7 +745,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Return to lightweight menu-bar mode with zero Dock clutter.
+        // Return to lightweight background mode with zero Dock clutter.
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 }

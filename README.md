@@ -12,11 +12,13 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 - **Rich Android-to-macOS notification relay:** mirrors Android notifications as native macOS `UserNotifications` banners with app icons, conversation avatars, big pictures (bounded JPEG), live `progress` / `timer` / `call` status, up to 3 notification **Action Buttons**, and up to 3 **Smart Replies**.
 - **Inline reply & dismiss sync:** reply directly from macOS notification banners using Android `RemoteInput` (with bounded `attemptId` deduplication for both replies and actions), and dismiss notifications in sync.
 - **One-time login code (OTP) copy:** detects keyword-gated 4–8 digit login codes on-device (never auto-pasted) and offers a **Copy code** button that marks the pasteboard item as concealed (`org.nspasteboard.ConcealedType`).
-- **Per-app notification filter (no double notifications):** mute specific Android apps (such as Telegram or WhatsApp if already installed on your Mac) from **Home → Forwarded apps**, **Settings → Notifications → Forwarded apps**, or **Settings → Features → Choose forwarded apps**.
+- **Per-app & per-type notification filter (no double notifications):** mute specific Android apps (such as Telegram or WhatsApp if already installed on your Mac) or choose exact categories (**Messages & chats**, **Calls**, **Alerts & other**, **Progress & timers**) under **Settings → Notifications → Forwarded apps**.
+- **Incoming call handling (no answer on Mac):** incoming call notifications offer **Hang Up**, **Silence Ring**, and an informational **Pick up on phone** action (Mac never answers calls; protocol strictly rejects `"answer"`).
 - **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on) and a 5 s Mac echo settle window.
-- **Per-device feature toggles:** switch **Notification mirroring** and **Do Not Disturb sync** independently on Mac and Android.
-- **Zero-Terminal Focus reporting on Mac:** Shortcuts automations simply open `pingport://dnd?state=on` and `pingport://dnd?state=off` (optional CLI `pingport report on|off` remains available).
-- **Native UIs:** tabbed SwiftUI Mac app (**Status**, **DND Setup**, **Pairing**) with always-visible menu bar icon, and Day/Night multi-page native Android Views app with HyperOS/POCO battery health guidance and an in-memory **Sent to Mac** log (titles only, zero disk/logcat persistence).
+- **Per-device feature toggles:** switch **Notification mirroring** and **Do Not Disturb sync** independently on Mac and Android, and toggle the Mac **menu bar icon** on or off inside the **Status** tab.
+- **Zero-Terminal Focus reporting on Mac:** Shortcuts automations simply open `pingport://dnd?state=on` and `pingport://dnd?state=off`, guided by copy-paste Shortcuts AI / Siri prompts and collapsed manual steps (optional CLI `pingport report on|off` remains available).
+- **Native Material You & macOS UIs:** streamlined 2-tab SwiftUI Mac app (**Status** with unified pairing & inline rename, **DND Setup**) with a crisp monochrome template menu bar glyph, and a wallpaper-adaptive Material 3 Android app (**Home**, **Devices & Pairing**, **Notifications** with **Forwarded apps** and dedicated **Notification log**, **Features**, **Permissions & Battery**, **About & Updates**).
+- **Event-driven GitHub Releases updater:** checks on window/Home open (max once per 6 h, zero polling timers) or manually. Mac downloads `PingPort-macOS-arm64.dmg` + `.sha256`, verifies SHA-256, replaces `PingPort.app`, and relaunches; Android opens the verified GitHub Release APK URL in the browser (no `REQUEST_INSTALL_PACKAGES` permission).
 - **Event-driven & lightweight:** zero polling, zero repeating timers, zero wake locks, zero held multicast locks.
 - **Local Wi-Fi only & E2E encrypted:** short-lived TCP connections with HKDF-SHA256 directional keys, AES-256-GCM frames with `[version, sender]` AAD, 65502-byte max frame size, persistent replay counters, and a 2-minute pairing window. No cloud, no accounts, no analytics, no Firebase.
 
@@ -39,15 +41,14 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
    ```
    or allow it under **System Settings → Privacy & Security → Open Anyway**.
 4. Inside **PingPort.app**:
-   - Allow **Notifications** in the **Status** tab.
-   - Open the **DND Setup** tab and create:
-     - Two Focus automations (**Run Immediately**, no Terminal script needed):
+   - Open the **Status** tab to allow **Notifications**, rename **This Mac**, toggle the **menu bar icon**, and expand **Pair a new device** for a 2-minute QR code.
+   - Open the **DND Setup** tab for one-click copy-paste Shortcuts AI / Siri prompts (or collapsed manual steps) to bridge Do Not Disturb:
+     - Two Focus automations (**Run Immediately**):
        - Focus turned **On** → Open URL: `pingport://dnd?state=on`
        - Focus turned **Off** → Open URL: `pingport://dnd?state=off`
      - Two Shortcuts:
        - `PingPort On` — **Set Focus → Do Not Disturb → On**
        - `PingPort Off` — **Set Focus → Do Not Disturb → Off**
-   - Open the **Pairing** tab to show a 2-minute QR code.
 
 **Alternative (CLI installer script with SHA-256 verification):**
 ```sh
@@ -62,13 +63,13 @@ curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/install.sh |
 4. Optionally enable **Show in app drawer** (uses a disabled-by-default `activity-alias`).
 5. Under **Settings → Devices & pairing**, tap **Scan QR code from Mac** (Google code scanner; zero `CAMERA` permission) or paste the `pingport1:...` code.
 
-## Muting Specific Apps (Avoid Double Notifications)
+## Muting Specific Apps or Notification Types (Avoid Double Notifications)
 
 If you already have Telegram, WhatsApp, or another app installed on your Mac:
 
 1. Open **PingPort** on Android.
-2. Go to **Home → Forwarded apps**, **Settings → Notifications → Forwarded apps**, or **Settings → Features → Choose forwarded apps**.
-3. Search for the app (e.g. **Telegram**) and toggle it **Off**.
+2. Go to **Settings → Notifications → Forwarded apps**.
+3. Search for the app (e.g. **WhatsApp** or **Telegram**), toggle it **Off** completely, or tap to expand and pick exact types (**Messages & chats**, **Calls**, **Alerts & other**, **Progress & timers**).
 
 Blocked package names are stored locally on your phone only and take effect immediately.
 

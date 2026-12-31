@@ -28,6 +28,7 @@ public final class ProtocolMessage {
         NOTIFICATION_REMOVED("notificationRemoved"),
         NOTIFICATION_REPLY("notificationReply"),
         NOTIFICATION_ACTION("notificationAction"),
+        NOTIFICATION_CALL_CONTROL("notificationCallControl"),
         NOTIFICATION_DISMISS("notificationDismiss"),
         NOTIFICATION_ACTIVE("notificationActive"),
         DEVICE_INFO("deviceInfo");
@@ -132,6 +133,7 @@ public final class ProtocolMessage {
     private final NotificationLiveInfo live;
     private final Integer actionIndex;
     private final List<String> activeIds;
+    private final String callControl; // "hangup" or "silence" (never answer)
 
     public ProtocolMessage(MessageType type, boolean isDndOn, long stateVersion, long messageCounter)
             throws ProtocolException {
@@ -161,6 +163,7 @@ public final class ProtocolMessage {
         this.live = null;
         this.actionIndex = null;
         this.activeIds = null;
+        this.callControl = null;
     }
 
     private ProtocolMessage(
@@ -183,6 +186,32 @@ public final class ProtocolMessage {
             NotificationLiveInfo live,
             Integer actionIndex,
             List<String> activeIds) {
+        this(type, messageCounter, notificationId, appName, title, text, hasReplyAction,
+                replyText, attemptId, deviceName, timestamp, iconBase64, avatarBase64, pictureBase64,
+                actions, smartReplies, live, actionIndex, activeIds, null);
+    }
+
+    private ProtocolMessage(
+            MessageType type,
+            long messageCounter,
+            String notificationId,
+            String appName,
+            String title,
+            String text,
+            Boolean hasReplyAction,
+            String replyText,
+            String attemptId,
+            String deviceName,
+            Long timestamp,
+            String iconBase64,
+            String avatarBase64,
+            String pictureBase64,
+            List<NotificationActionInfo> actions,
+            List<String> smartReplies,
+            NotificationLiveInfo live,
+            Integer actionIndex,
+            List<String> activeIds,
+            String callControl) {
         this.type = type;
         this.isDndOn = false;
         this.stateVersion = 0L;
@@ -204,6 +233,7 @@ public final class ProtocolMessage {
         this.live = live;
         this.actionIndex = actionIndex;
         this.activeIds = activeIds;
+        this.callControl = callControl;
     }
 
     public static ProtocolMessage deviceInfo(long messageCounter, String deviceName)
@@ -336,6 +366,22 @@ public final class ProtocolMessage {
                 null, null, null, null, null, null, null, actionIndex, null);
     }
 
+    public static ProtocolMessage notificationCallControl(
+            long messageCounter, String notificationId, String control, String attemptId)
+            throws ProtocolException {
+        if (messageCounter < 1
+                || notificationId == null || notificationId.isEmpty()
+                || (!"hangup".equals(control) && !"silence".equals(control))
+                || attemptId == null || attemptId.isEmpty()) {
+            throw new ProtocolException("Invalid notificationCallControl fields");
+        }
+        return new ProtocolMessage(
+                MessageType.NOTIFICATION_CALL_CONTROL,
+                messageCounter, notificationId,
+                null, null, null, null, null, attemptId, null,
+                null, null, null, null, null, null, null, null, null, control);
+    }
+
     public static ProtocolMessage notificationDismiss(long messageCounter, String notificationId)
             throws ProtocolException {
         if (messageCounter < 1 || notificationId == null || notificationId.isEmpty()) {
@@ -386,6 +432,7 @@ public final class ProtocolMessage {
     public NotificationLiveInfo getLive() { return live; }
     public Integer getActionIndex() { return actionIndex; }
     public List<String> getActiveIds() { return activeIds; }
+    public String getCallControl() { return callControl; }
 
     public byte[] encodeJson() {
         StringBuilder sb = new StringBuilder();
@@ -457,10 +504,18 @@ public final class ProtocolMessage {
                 sb.append('}');
                 break;
 
+            case NOTIFICATION_CALL_CONTROL:
+                sb.append("{\"type\":\"").append(type.getWireValue())
+                        .append("\",\"messageCounter\":").append(messageCounter)
+                        .append(",\"notificationId\":").append(quoteJson(notificationId))
+                        .append(",\"control\":").append(quoteJson(callControl))
+                        .append(",\"attemptId\":").append(quoteJson(attemptId)).append('}');
+                break;
+
             case NOTIFICATION_DISMISS:
                 sb.append("{\"type\":\"").append(type.getWireValue())
                         .append("\",\"messageCounter\":").append(messageCounter)
-                        .append(",\"notificationId\":").append(quoteJson(notificationId)).append('}');
+                        .append(",\"notificationId\":").append(quoteJson(notificationId)).append("}");
                 break;
 
             case NOTIFICATION_REPLY:
@@ -611,6 +666,22 @@ public final class ProtocolMessage {
                     throw new ProtocolException("Invalid notificationAction field types");
                 }
                 return notificationAction((Long) counter, (String) id, ((Long) actionIndex).intValue(), (String) attemptId);
+            }
+            case NOTIFICATION_CALL_CONTROL: {
+                if (fields.size() != 5) {
+                    throw new ProtocolException("Expected exactly 5 JSON fields for notificationCallControl");
+                }
+                Object counter = fields.get("messageCounter");
+                Object id = fields.get("notificationId");
+                Object control = fields.get("control");
+                Object attemptId = fields.get("attemptId");
+                if (!(counter instanceof Long)
+                        || !(id instanceof String)
+                        || !(control instanceof String)
+                        || !(attemptId instanceof String)) {
+                    throw new ProtocolException("Invalid notificationCallControl field types");
+                }
+                return notificationCallControl((Long) counter, (String) id, (String) control, (String) attemptId);
             }
             case NOTIFICATION_DISMISS: {
                 if (fields.size() != 3) {
@@ -781,7 +852,8 @@ public final class ProtocolMessage {
                 && Objects.equals(smartReplies, that.smartReplies)
                 && Objects.equals(live, that.live)
                 && Objects.equals(actionIndex, that.actionIndex)
-                && Objects.equals(activeIds, that.activeIds);
+                && Objects.equals(activeIds, that.activeIds)
+                && Objects.equals(callControl, that.callControl);
     }
 
     @Override
@@ -789,7 +861,7 @@ public final class ProtocolMessage {
         return Objects.hash(
                 type, isDndOn, stateVersion, messageCounter,
                 notificationId, appName, title, text, hasReplyAction, replyText, attemptId, deviceName,
-                timestamp, iconBase64, avatarBase64, pictureBase64, actions, smartReplies, live, actionIndex, activeIds);
+                timestamp, iconBase64, avatarBase64, pictureBase64, actions, smartReplies, live, actionIndex, activeIds, callControl);
     }
 
     @Override

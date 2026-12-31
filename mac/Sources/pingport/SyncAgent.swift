@@ -52,6 +52,9 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             onAction: { [weak self] notificationId, actionIndex in
                 self?.sendNotificationAction(notificationId: notificationId, actionIndex: actionIndex)
             },
+            onCallControl: { [weak self] notificationId, control in
+                self?.sendNotificationCallControl(notificationId: notificationId, control: control)
+            },
             onDismiss: { [weak self] notificationId in
                 self?.sendNotificationDismiss(notificationId: notificationId)
             }
@@ -96,6 +99,9 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         windowController.viewModel.onSetFeatureEnabled = { [weak self] feature, enabled in
             self?.setFeatureEnabled(feature, enabled: enabled)
         }
+        windowController.viewModel.onSetMenuBarEnabled = { [weak self] enabled in
+            self?.setMenuBarEnabled(enabled)
+        }
         windowController.viewModel.onRequestNotifications = { [weak self] in
             guard let agent = self else { return }
             agent.notificationMirrorManager?.requestAuthorizationIfNeeded { _ in
@@ -121,6 +127,12 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         windowController.viewModel.onOpenLogs = {
             NSWorkspace.shared.open(AgentPaths.logFileUrl)
         }
+        windowController.viewModel.onCheckUpdates = { [weak self] force in
+            self?.checkForUpdates(force: force)
+        }
+        windowController.viewModel.onInstallUpdate = { [weak self] update in
+            self?.installUpdate(update)
+        }
         setupWindowController = windowController
 
         let controller = MenuBarController(
@@ -145,13 +157,10 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             },
             onOpenWindow: { [weak self] in
                 self?.setupWindowController?.show(tab: .status, generateQrIfUnpaired: true)
+                self?.checkForUpdates(force: false)
             },
             onOpenDndSetup: { [weak self] in
                 self?.setupWindowController?.show(tab: .dnd, generateQrIfUnpaired: false)
-            },
-            onShowPairingQr: { [weak self] in
-                self?.setupWindowController?.show(tab: .pairing, generateQrIfUnpaired: false)
-                self?.setupWindowController?.viewModel.generateNewQr()
             },
             onOpenNotificationSettings: { [weak self] in
                 self?.setupWindowController?.viewModel.openNotificationSettings()
@@ -180,7 +189,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let isPaired = KeychainSecretStore.loadSecret() != nil
         if openWindowOnStart || !isPaired {
             refreshSetupWindow()
-            windowController.show(tab: isPaired ? .status : .pairing, generateQrIfUnpaired: !isPaired)
+            windowController.show(tab: .status, generateQrIfUnpaired: !isPaired)
+            checkForUpdates(force: false)
         }
 
         app.run()
@@ -223,6 +233,64 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         refreshMenuBar()
     }
 
+    private func setMenuBarEnabled(_ enabled: Bool) {
+        try? stateStore.update { $0.isMenuBarEnabled = enabled }
+        Task { @MainActor [weak self] in
+            self?.menuBarController?.setEnabled(enabled)
+        }
+    }
+
+    private func checkForUpdates(force: Bool) {
+        if force {
+            Task { @MainActor [weak self] in
+                self?.setupWindowController?.viewModel.isCheckingUpdate = true
+                self?.setupWindowController?.viewModel.statusNotice = "Checking GitHub for updates…"
+            }
+        }
+        UpdateChecker.checkForUpdates(force: force) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let vm = self?.setupWindowController?.viewModel else { return }
+                vm.isCheckingUpdate = false
+                switch result {
+                case .success(let update):
+                    vm.availableUpdate = update
+                    if let update {
+                        vm.statusNotice = "Update available: PingPort \(update.version)"
+                    } else if force {
+                        vm.statusNotice = "You are on the latest version (v\(UpdateChecker.currentVersion))."
+                    }
+                case .failure(let error):
+                    if force {
+                        vm.statusNotice = "Update check failed: \(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private func installUpdate(_ update: AvailableUpdate) {
+        Task { @MainActor [weak self] in
+            self?.setupWindowController?.viewModel.isInstallingUpdate = true
+        }
+        UpdateChecker.downloadAndInstall(
+            update,
+            progress: { [weak self] status in
+                Task { @MainActor [weak self] in
+                    self?.setupWindowController?.viewModel.statusNotice = status
+                }
+            },
+            completion: { [weak self] result in
+                Task { @MainActor [weak self] in
+                    guard let vm = self?.setupWindowController?.viewModel else { return }
+                    vm.isInstallingUpdate = false
+                    if case .failure(let error) = result {
+                        vm.statusNotice = error.localizedDescription
+                    }
+                }
+            }
+        )
+    }
+
     private func refreshNotificationAuthorizationFlag() {
         notificationMirrorManager?.checkAuthorizationStatus { [weak self] status in
             guard let self else { return }
@@ -259,9 +327,11 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             isDndOn: state.isDndOn,
             notificationsEnabled: state.isNotificationsEnabled,
             dndSyncEnabled: state.isDndSyncEnabled,
+            isMenuBarEnabled: state.isMenuBarEnabled,
             lastSyncText: state.lastSyncIso ?? "Never",
             relayedCount: relayed,
-            isBundled: notificationMirrorManager?.isBundled ?? false
+            isBundled: notificationMirrorManager?.isBundled ?? false,
+            shortcutWarning: failedShortcutWarning(state)
         )
 
         let shortcuts = ShortcutRunner.shortcutStatus()
@@ -609,7 +679,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 return nil
             }
 
-        case .ack, .notificationReply, .notificationAction, .notificationDismiss:
+        case .ack, .notificationReply, .notificationAction, .notificationCallControl, .notificationDismiss:
             return nil
         }
 
@@ -667,6 +737,22 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 messageCounter: counter,
                 notificationId: notificationId,
                 actionIndex: actionIndex,
+                attemptId: attemptId
+            )
+        }
+    }
+
+    private func sendNotificationCallControl(notificationId: String, control: String) {
+        guard stateStore.snapshot().isNotificationsEnabled,
+              (control == "hangup" || control == "silence") else {
+            return
+        }
+        let attemptId = UUID().uuidString
+        sendFrameAsync { counter in
+            try ProtocolMessage.notificationCallControl(
+                messageCounter: counter,
+                notificationId: notificationId,
+                control: control,
                 attemptId: attemptId
             )
         }
@@ -894,7 +980,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let isPaired = KeychainSecretStore.loadSecret() != nil
         let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
         return ([
-            "Version: 1.2.2 (arm64)",
+            "Version: 1.3.0 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",

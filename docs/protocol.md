@@ -68,7 +68,7 @@ fields (verified by `testdata/protocol_vectors.json`):
 
 | Field | Type | Rules |
 |---|---|---|
-| `type` | string | `"state"`, `"ack"`, `"notificationPosted"`, `"notificationRemoved"`, `"notificationReply"`, `"notificationAction"`, `"notificationDismiss"`, `"notificationActive"`, or `"deviceInfo"` |
+| `type` | string | `"state"`, `"ack"`, `"notificationPosted"`, `"notificationRemoved"`, `"notificationReply"`, `"notificationAction"`, `"notificationCallControl"`, `"notificationDismiss"`, `"notificationActive"`, or `"deviceInfo"` |
 | `isDndOn` | boolean | (`state`/`ack`) Current DND status (`true` = on, `false` = off) |
 | `stateVersion` | integer (`int64`) | (`state`/`ack`) Logical version; `>= 0` |
 | `messageCounter` | integer (`int64`) | Strictly increasing per sender; `>= 1` |
@@ -89,6 +89,8 @@ Notification mirroring messages (same encryption, AAD, and replay counter):
   `{"type":"notificationReply","messageCounter":N,"notificationId":"...","replyText":"...","attemptId":"..."}`
 - Mac → Phone `notificationAction`:
   `{"type":"notificationAction","messageCounter":N,"notificationId":"...","actionIndex":I,"attemptId":"..."}`
+- Mac → Phone `notificationCallControl` (never allows answering on Mac):
+  `{"type":"notificationCallControl","messageCounter":N,"notificationId":"...","control":"hangup"|"silence","attemptId":"..."}`
 - Mac → Phone `notificationDismiss`:
   `{"type":"notificationDismiss","messageCounter":N,"notificationId":"..."}`
 - Either direction `deviceInfo` (optional display name exchange):

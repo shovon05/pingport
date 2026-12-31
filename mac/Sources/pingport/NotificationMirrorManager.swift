@@ -6,15 +6,20 @@ import PingPortProtocol
 
 /// Mirrors Android notifications onto macOS using UserNotifications with rich content
 /// (icon, avatar, picture, live progress/timer/call, action buttons, smart replies,
-/// one-time code Copy button, inline Reply, dismiss sync, and active snapshot reconciliation).
+/// one-time code Copy button, inline Reply, dismiss sync, active snapshot reconciliation,
+/// and incoming call Hang Up / Silence Ring controls — never answers calls on Mac).
 /// Adapted from vmd1/gossip (Apache-2.0). Zero polling timers: reconciliation runs on real events.
 final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let replyCategoryIdentifier = "com.shovon05.pingport.notification.reply"
     static let codeCategoryIdentifier = "com.shovon05.pingport.notification.code"
     static let replyCodeCategoryIdentifier = "com.shovon05.pingport.notification.replyCode"
+    static let callCategoryIdentifier = "com.shovon05.pingport.notification.call"
     static let defaultCategoryIdentifier = "com.shovon05.pingport.notification.default"
     static let replyActionIdentifier = "com.shovon05.pingport.notification.replyAction"
     static let copyCodeActionIdentifier = "com.shovon05.pingport.notification.copyCode"
+    static let callHangUpActionIdentifier = "com.shovon05.pingport.notification.callHangUp"
+    static let callSilenceActionIdentifier = "com.shovon05.pingport.notification.callSilence"
+    static let callPickUpOnPhoneActionIdentifier = "com.shovon05.pingport.notification.callPickUpOnPhone"
     static let buttonActionPrefix = "com.shovon05.pingport.notification.button."
     static let smartReplyActionPrefix = "com.shovon05.pingport.notification.smart."
     private static let identifierPrefix = "com.shovon05.pingport.androidNotification."
@@ -28,6 +33,7 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
 
     private let onReply: @Sendable (_ notificationId: String, _ replyText: String) -> Void
     private let onAction: @Sendable (_ notificationId: String, _ actionIndex: Int) -> Void
+    private let onCallControl: @Sendable (_ notificationId: String, _ control: String) -> Void
     private let onDismiss: @Sendable (_ notificationId: String) -> Void
     private let book = NotificationMirrorBook()
     let isBundled: Bool
@@ -35,10 +41,12 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
     init(
         onReply: @escaping @Sendable (_ notificationId: String, _ replyText: String) -> Void,
         onAction: @escaping @Sendable (_ notificationId: String, _ actionIndex: Int) -> Void,
+        onCallControl: @escaping @Sendable (_ notificationId: String, _ control: String) -> Void,
         onDismiss: @escaping @Sendable (_ notificationId: String) -> Void
     ) {
         self.onReply = onReply
         self.onAction = onAction
+        self.onCallControl = onCallControl
         self.onDismiss = onDismiss
         self.isBundled = (Bundle.main.bundleIdentifier != nil)
         super.init()
@@ -64,7 +72,28 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
             title: "Copy code",
             options: []
         )
+        let hangUpAction = UNNotificationAction(
+            identifier: Self.callHangUpActionIdentifier,
+            title: "Hang Up",
+            options: [.destructive]
+        )
+        let silenceAction = UNNotificationAction(
+            identifier: Self.callSilenceActionIdentifier,
+            title: "Silence Ring",
+            options: []
+        )
+        let pickUpOnPhoneAction = UNNotificationAction(
+            identifier: Self.callPickUpOnPhoneActionIdentifier,
+            title: "Pick up on phone",
+            options: []
+        )
         let baseCategories: Set<UNNotificationCategory> = [
+            UNNotificationCategory(
+                identifier: Self.callCategoryIdentifier,
+                actions: [hangUpAction, silenceAction, pickUpOnPhoneAction],
+                intentIdentifiers: [],
+                options: [.customDismissAction]
+            ),
             UNNotificationCategory(
                 identifier: Self.replyCategoryIdentifier,
                 actions: [replyAction],
@@ -140,6 +169,7 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         let safeApp = Self.sanitize(message.appName ?? "", maxLength: Self.maxAppNameLength)
         let safeTitle = Self.sanitize(message.title ?? "", maxLength: Self.maxTitleLength)
         var safeBody = Self.sanitize(message.text ?? "", maxLength: Self.maxBodyLength)
+        let isIncomingCall = (message.live?.kind == "call")
 
         let content = UNMutableNotificationContent()
         content.title = safeApp.isEmpty ? safeTitle : safeApp
@@ -148,7 +178,10 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         }
 
         var isPassiveLiveUpdate = false
-        if let liveLine = Self.liveStatusLine(message.live) {
+        if isIncomingCall {
+            let hint = "Pick up on your phone to answer."
+            safeBody = safeBody.isEmpty ? hint : "\(safeBody)\n\(hint)"
+        } else if let liveLine = Self.liveStatusLine(message.live) {
             safeBody = safeBody.isEmpty ? liveLine : "\(safeBody)\n\(liveLine)"
             isPassiveLiveUpdate = (message.live?.kind == "progress")
         }
@@ -160,35 +193,42 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         }
 
         var userInfo: [String: Any] = ["notificationId": notificationId]
-        let detectedCode = OneTimeCode.detect(title: safeTitle, body: safeBody)
-        if let detectedCode {
-            userInfo["oneTimeCode"] = detectedCode
-        }
+        var dynamicCategory: UNNotificationCategory?
 
-        let hasReply = message.hasReplyAction ?? false
-        let actionButtons = Array((message.actions ?? []).prefix(ProtocolMessage.maxActions))
-        let smartReplies = hasReply ? Array((message.smartReplies ?? []).prefix(ProtocolMessage.maxSmartReplies)) : []
-        if !smartReplies.isEmpty {
-            userInfo["smartReplies"] = smartReplies
-        }
-        content.userInfo = userInfo
-
-        let dynamicCategory = Self.buildDynamicCategory(
-            hasReply: hasReply,
-            hasCode: detectedCode != nil,
-            actions: actionButtons,
-            smartReplies: smartReplies
-        )
-        if let dynamicCategory {
-            content.categoryIdentifier = dynamicCategory.identifier
+        if isIncomingCall {
+            // Strict call handling: only Hang Up, Silence Ring, and informational Pick up on phone.
+            content.categoryIdentifier = Self.callCategoryIdentifier
         } else {
-            switch (hasReply, detectedCode != nil) {
-            case (true, true): content.categoryIdentifier = Self.replyCodeCategoryIdentifier
-            case (true, false): content.categoryIdentifier = Self.replyCategoryIdentifier
-            case (false, true): content.categoryIdentifier = Self.codeCategoryIdentifier
-            case (false, false): content.categoryIdentifier = Self.defaultCategoryIdentifier
+            let detectedCode = OneTimeCode.detect(title: safeTitle, body: safeBody)
+            if let detectedCode {
+                userInfo["oneTimeCode"] = detectedCode
+            }
+
+            let hasReply = message.hasReplyAction ?? false
+            let actionButtons = Array((message.actions ?? []).prefix(ProtocolMessage.maxActions))
+            let smartReplies = hasReply ? Array((message.smartReplies ?? []).prefix(ProtocolMessage.maxSmartReplies)) : []
+            if !smartReplies.isEmpty {
+                userInfo["smartReplies"] = smartReplies
+            }
+
+            dynamicCategory = Self.buildDynamicCategory(
+                hasReply: hasReply,
+                hasCode: detectedCode != nil,
+                actions: actionButtons,
+                smartReplies: smartReplies
+            )
+            if let dynamicCategory {
+                content.categoryIdentifier = dynamicCategory.identifier
+            } else {
+                switch (hasReply, detectedCode != nil) {
+                case (true, true): content.categoryIdentifier = Self.replyCodeCategoryIdentifier
+                case (true, false): content.categoryIdentifier = Self.replyCategoryIdentifier
+                case (false, true): content.categoryIdentifier = Self.codeCategoryIdentifier
+                case (false, false): content.categoryIdentifier = Self.defaultCategoryIdentifier
+                }
             }
         }
+        content.userInfo = userInfo
 
         let mediaPairs: [(String?, String)] = [
             (message.avatarBase64 ?? message.iconBase64, "png"),
@@ -244,7 +284,6 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
     }
 
     /// Event-driven check (called on wake, menu open, window open, and new posts; zero repeating timer).
-    /// Catches banners the user swiped away when macOS suppresses `UNNotificationDismissActionIdentifier`.
     func reconcileDismissedNotifications() {
         guard isBundled, !book.isEmpty else { return }
         let bookRef = self.book
@@ -271,7 +310,7 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
             let pct = min(100, max(0, (live.progress ?? 0) * 100 / (live.max ?? 1)))
             return "Progress: \(pct)%"
         case "call":
-            return "Ongoing call"
+            return "Incoming call · Pick up on your phone"
         case "timer":
             return "Timer running"
         default:
@@ -394,12 +433,23 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
         let localId = response.notification.request.identifier
 
         switch response.actionIdentifier {
+        case Self.callHangUpActionIdentifier:
+            book.forget(localId)
+            onCallControl(notificationId, "hangup")
+
+        case Self.callSilenceActionIdentifier:
+            onCallControl(notificationId, "silence")
+
+        case Self.callPickUpOnPhoneActionIdentifier:
+            // Pure acknowledgement on Mac: leave the phone ringing so the user answers on their phone.
+            book.forget(localId)
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [localId])
+
         case Self.copyCodeActionIdentifier:
             if let code = userInfo["oneTimeCode"] as? String {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setString(code, forType: .string)
-                // Hint clipboard managers that this is a sensitive OTP.
                 pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             }
 

@@ -12,9 +12,9 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
+        android:paddingStart="14dp"
         android:paddingTop="18dp"
-        android:paddingEnd="18dp"
+        android:paddingEnd="20dp"
         android:paddingBottom="10dp"
         android:visibility="gone">
 
@@ -37,7 +37,7 @@
             android:layout_marginStart="4dp"
             android:layout_weight="1"
             android:textColor="@color/pp_text_primary"
-            android:textSize="20sp"
+            android:textSize="21sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -53,15 +53,15 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 
-            <!-- HOME PAGE -->
+            <!-- HOME PAGE (Calm, minimal Material You) -->
             <LinearLayout
                 android:id="@+id/homePage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingStart="18dp"
-                android:paddingTop="28dp"
-                android:paddingEnd="18dp"
+                android:paddingStart="20dp"
+                android:paddingTop="30dp"
+                android:paddingEnd="20dp"
                 android:paddingBottom="36dp">
 
                 <!-- Header -->
@@ -70,20 +70,18 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
-                    android:paddingBottom="18dp">
+                    android:paddingBottom="22dp">
 
                     <ImageView
-                        android:layout_width="46dp"
-                        android:layout_height="46dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:contentDescription="@string/app_name"
                         android:src="@mipmap/ic_launcher" />
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="14dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -92,14 +90,14 @@
                             android:layout_height="wrap_content"
                             android:text="@string/heading_title"
                             android:textColor="@color/pp_text_primary"
-                            android:textSize="23sp"
+                            android:textSize="24sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/headerSubtitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
+                            android:layout_marginTop="2dp"
                             android:text="@string/heading_subtitle"
                             android:textColor="@color/pp_text_secondary"
                             android:textSize="13sp" />
@@ -111,15 +109,66 @@
                         android:layout_height="40dp"
                         android:background="@drawable/bg_button_tonal"
                         android:gravity="center"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:text="Settings"
                         android:textColor="@color/pp_accent"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Permission warning banner (shown when Notification/DND access missing) -->
+                <!-- Update banner (hidden unless a newer GitHub release is available) -->
+                <LinearLayout
+                    android:id="@+id/updateBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/updateBannerTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/pp_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="New release available on GitHub"
+                            android:textColor="@color/pp_text_secondary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/updateBannerButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="10dp"
+                        android:background="@drawable/bg_button_primary"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:stateListAnimator="@null"
+                        android:text="Update"
+                        android:textAllCaps="false"
+                        android:textColor="@color/pp_on_accent"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Permission warning banner (hidden when granted) -->
                 <LinearLayout
                     android:id="@+id/warningBanner"
                     android:layout_width="match_parent"
@@ -127,7 +176,7 @@
                     android:layout_marginBottom="14dp"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="16dp"
+                    android:padding="18dp"
                     android:visibility="gone">
 
                     <TextView
@@ -144,8 +193,8 @@
                         android:layout_height="38dp"
                         android:layout_marginTop="10dp"
                         android:background="@drawable/bg_button_tonal"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:stateListAnimator="@null"
                         android:text="Fix permissions"
                         android:textAllCaps="false"
@@ -154,13 +203,13 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Hero Connection & Status Card -->
+                <!-- Hero Connection & Sync Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="18dp">
+                    android:padding="20dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -180,7 +229,7 @@
                             android:layout_marginStart="10dp"
                             android:layout_weight="1"
                             android:textColor="@color/pp_text_primary"
-                            android:textSize="17sp"
+                            android:textSize="18sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -188,10 +237,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_pill"
-                            android:paddingStart="10dp"
-                            android:paddingTop="4dp"
-                            android:paddingEnd="10dp"
-                            android:paddingBottom="4dp"
+                            android:paddingStart="12dp"
+                            android:paddingTop="5dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="5dp"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -200,126 +249,84 @@
                         android:id="@+id/statusTextView"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingMultiplier="1.35"
+                        android:layout_marginTop="12dp"
+                        android:lineSpacingMultiplier="1.4"
                         android:textColor="@color/pp_text_secondary"
                         android:textSize="13sp" />
 
-                    <LinearLayout
+                    <Button
+                        android:id="@+id/pauseToggleButton"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/pauseToggleButton"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_primary"
-                            android:stateListAnimator="@null"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/homePairButton"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginStart="10dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_tonal"
-                            android:stateListAnimator="@null"
-                            android:text="Pair / QR"
-                            android:textAllCaps="false"
-                            android:textColor="@color/pp_accent"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        android:layout_height="50dp"
+                        android:layout_marginTop="18dp"
+                        android:background="@drawable/bg_button_primary"
+                        android:stateListAnimator="@null"
+                        android:textAllCaps="false"
+                        android:textColor="@color/pp_on_accent"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Quick Access Menu Card (modeled after vmd1/gossip Home -> Settings rows) -->
+                <!-- Clean Home Navigation Hints (no redundancy) -->
                 <LinearLayout
-                    android:id="@+id/homeShortcutsCard"
+                    android:id="@+id/homeSummaryCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:paddingStart="16dp"
+                    android:paddingStart="18dp"
                     android:paddingTop="6dp"
-                    android:paddingEnd="16dp"
+                    android:paddingEnd="18dp"
                     android:paddingBottom="6dp" />
 
-                <!-- Sent Notifications Log Card (In-memory, privacy-first) -->
+                <!-- Footer with GitHub + Update check -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="18dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/section_sent_log"
-                                android:textColor="@color/pp_text_primary"
-                                android:textSize="15sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="@string/section_sent_log_hint"
-                                android:textColor="@color/pp_text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/clearLogButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="10dp"
-                            android:paddingTop="6dp"
-                            android:paddingEnd="10dp"
-                            android:paddingBottom="6dp"
-                            android:text="@string/button_clear_log"
-                            android:textColor="@color/pp_accent"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/sentLogContainer"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="vertical" />
-                </LinearLayout>
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="18dp"
+                    android:layout_marginTop="24dp"
                     android:gravity="center"
-                    android:text="@string/version_label"
-                    android:textColor="@color/pp_text_secondary"
-                    android:textSize="11sp" />
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/version_label"
+                        android:textColor="@color/pp_text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="  ·  "
+                        android:textColor="@color/pp_text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:id="@+id/homeGithubLink"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="GitHub"
+                        android:textColor="@color/pp_accent"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="  ·  "
+                        android:textColor="@color/pp_text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:id="@+id/homeCheckUpdateLink"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Check updates"
+                        android:textColor="@color/pp_accent"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- DYNAMIC SUB-PAGE CONTAINER -->
@@ -328,9 +335,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingStart="18dp"
+                android:paddingStart="20dp"
                 android:paddingTop="8dp"
-                android:paddingEnd="18dp"
+                android:paddingEnd="20dp"
                 android:paddingBottom="36dp"
                 android:visibility="gone" />
         </FrameLayout>

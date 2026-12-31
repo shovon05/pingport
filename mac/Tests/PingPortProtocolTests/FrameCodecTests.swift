@@ -226,14 +226,38 @@ final class FrameCodecTests: XCTestCase {
             try FrameCodec.decode(frameData: activeFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 6),
             active
         )
+
+        let hangup = try ProtocolMessage.notificationCallControl(
+            messageCounter: 9,
+            notificationId: "0|com.whatsapp|7",
+            control: "hangup",
+            attemptId: "call-1"
+        )
+        let hangupFrame = try FrameCodec.encode(message: hangup, sender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: hangupFrame, expectedSender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey, lastAcceptedCounter: 5),
+            hangup
+        )
+        // Protocol strictly forbids answering calls from Mac.
+        XCTAssertThrowsError(
+            try ProtocolMessage.notificationCallControl(
+                messageCounter: 10,
+                notificationId: "0|com.whatsapp|7",
+                control: "answer",
+                attemptId: "call-2"
+            )
+        )
     }
 
     func testOneTimeCodeAndMirrorBook() {
         XCTAssertEqual(OneTimeCode.detect(title: "Bank", body: "Your OTP code is 482910"), "482910")
         XCTAssertEqual(OneTimeCode.detect(title: "Google", body: "G-123456 is your verification code"), "123456")
         XCTAssertEqual(OneTimeCode.detect(title: "Login", body: "Use 123-456 to sign in"), "123456")
+        XCTAssertEqual(OneTimeCode.detect(title: "Auth", body: "Your code: 847291"), "847291")
+        XCTAssertEqual(OneTimeCode.detect(title: "2FA", body: "Use OTP 9944 to verify"), "9944")
         XCTAssertNil(OneTimeCode.detect(title: "Security", body: "Paid $1200 for subscription"))
         XCTAssertNil(OneTimeCode.detect(title: "Confirm", body: "Meeting at 1030 AM"))
+        XCTAssertNil(OneTimeCode.detect(title: "Confirm", body: "5:30 PM reminder"))
         XCTAssertNil(OneTimeCode.detect(title: "Order", body: "Order #123456 shipped"))
 
         let book = NotificationMirrorBook()

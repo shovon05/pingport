@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Build;
@@ -96,8 +97,10 @@ public class PingPortListenerService extends NotificationListenerService {
 
     private final ConcurrentHashMap<String, ReplyTarget> replyTargets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Map<Integer, PendingIntent>> actionTargets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PendingIntent> callDeclineTargets = new ConcurrentHashMap<>();
     private final ReplyGuard replyGuard = new ReplyGuard();
     private final ReplyGuard actionGuard = new ReplyGuard();
+    private final ReplyGuard callControlGuard = new ReplyGuard();
 
     private final Map<String, String> appLabelCache = new LinkedHashMap<String, String>(32, 0.75f, true) {
         @Override
@@ -168,6 +171,7 @@ public class PingPortListenerService extends NotificationListenerService {
         stopTcpServer();
         replyTargets.clear();
         actionTargets.clear();
+        callDeclineTargets.clear();
     }
 
     @Override
@@ -176,6 +180,7 @@ public class PingPortListenerService extends NotificationListenerService {
         stopTcpServer();
         replyTargets.clear();
         actionTargets.clear();
+        callDeclineTargets.clear();
         if (senderExecutor != null) {
             senderExecutor.shutdownNow();
         }
@@ -254,9 +259,16 @@ public class PingPortListenerService extends NotificationListenerService {
         String safeText = truncate(text, MAX_TEXT_LENGTH);
 
         Notification.Action replyAction = findAndCacheReplyAction(notificationId, notification.actions);
-        boolean hasReplyAction = replyAction != null;
-        List<ProtocolMessage.NotificationActionInfo> buttons = extractAndCacheOtherActions(
-                notificationId, notification.actions);
+        boolean isIncomingCall = Notification.CATEGORY_CALL.equals(notification.category);
+        if (isIncomingCall) {
+            cacheCallDeclineTarget(notificationId, notification.actions);
+        } else {
+            callDeclineTargets.remove(notificationId);
+        }
+        boolean hasReplyAction = !isIncomingCall && replyAction != null;
+        List<ProtocolMessage.NotificationActionInfo> buttons = isIncomingCall
+                ? null
+                : extractAndCacheOtherActions(notificationId, notification.actions);
         List<String> smartReplies = hasReplyAction ? extractSmartReplies(replyAction) : null;
         ProtocolMessage.NotificationLiveInfo liveInfo = extractLiveInfo(notification);
         long postedAtMs = statusBarNotification.getPostTime();
@@ -286,6 +298,7 @@ public class PingPortListenerService extends NotificationListenerService {
         String notificationId = truncate(statusBarNotification.getKey(), MAX_ID_LENGTH);
         replyTargets.remove(notificationId);
         actionTargets.remove(notificationId);
+        callDeclineTargets.remove(notificationId);
 
         if (store.isPaused() || !store.isPaired() || !store.isNotificationsEnabled()) {
             return;
@@ -321,6 +334,9 @@ public class PingPortListenerService extends NotificationListenerService {
         }
         Notification notification = sbn.getNotification();
         if (notification == null) {
+            return false;
+        }
+        if (!isTest && !forwardSettings.isTypeAllowed(packageName, classifyNotificationType(notification))) {
             return false;
         }
         if ((notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
@@ -552,6 +568,91 @@ public class PingPortListenerService extends NotificationListenerService {
         }
     }
 
+    private String classifyNotificationType(Notification notification) {
+        if (Notification.CATEGORY_CALL.equals(notification.category)) {
+            return NotificationForwardSettings.TYPE_CALLS;
+        }
+        if (Notification.CATEGORY_MESSAGE.equals(notification.category) || hasReplyRemoteInput(notification.actions)) {
+            return NotificationForwardSettings.TYPE_MESSAGES;
+        }
+        if (extractLiveInfo(notification) != null) {
+            return NotificationForwardSettings.TYPE_LIVE;
+        }
+        return NotificationForwardSettings.TYPE_ALERTS;
+    }
+
+    private static boolean hasReplyRemoteInput(Notification.Action[] actions) {
+        if (actions == null) return false;
+        for (Notification.Action action : actions) {
+            if (action != null && action.getRemoteInputs() != null && action.getRemoteInputs().length > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cacheCallDeclineTarget(String notificationId, Notification.Action[] actions) {
+        callDeclineTargets.remove(notificationId);
+        if (actions == null) return;
+        for (Notification.Action action : actions) {
+            if (action == null || action.actionIntent == null || action.title == null) {
+                continue;
+            }
+            String label = action.title.toString().trim().toLowerCase();
+            if (label.contains("decline")
+                    || label.contains("reject")
+                    || label.contains("hang up")
+                    || label.contains("hangup")
+                    || label.contains("end")
+                    || label.contains("dismiss")
+                    || label.contains("cancel")) {
+                callDeclineTargets.put(notificationId, action.actionIntent);
+                return;
+            }
+        }
+    }
+
+    private void handleCallControl(ProtocolMessage incoming) {
+        if (!callControlGuard.shouldProcess(incoming.getAttemptId())) {
+            return;
+        }
+        String notificationId = incoming.getNotificationId();
+        String control = incoming.getCallControl();
+        if ("silence".equals(control)) {
+            silenceRingVolume();
+            store.saveLastSyncText(Instant.now().toString() + " (call silenced)");
+        } else if ("hangup".equals(control)) {
+            PendingIntent decline = callDeclineTargets.remove(notificationId);
+            if (decline != null) {
+                try {
+                    decline.send();
+                    store.saveLastSyncText(Instant.now().toString() + " (call declined)");
+                    return;
+                } catch (PendingIntent.CanceledException ignored) {
+                    // Fall through to silence + dismiss below.
+                }
+            }
+            silenceRingVolume();
+            try {
+                cancelNotification(notificationId);
+            } catch (SecurityException ignored) {
+                // Notification access may have been revoked.
+            }
+            store.saveLastSyncText(Instant.now().toString() + " (call silenced/dismissed)");
+        }
+    }
+
+    private void silenceRingVolume() {
+        try {
+            AudioManager audioManager = getSystemService(AudioManager.class);
+            if (audioManager != null) {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_MUTE, 0);
+            }
+        } catch (SecurityException ignored) {
+            // Some OEM builds restrict muting when Do Not Disturb policies lock ring volume.
+        }
+    }
+
     private void handleNotificationDismiss(ProtocolMessage incoming) {
         String notificationId = incoming.getNotificationId();
         replyTargets.remove(notificationId);
@@ -774,6 +875,10 @@ public class PingPortListenerService extends NotificationListenerService {
             } else if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_ACTION) {
                 if (!store.isPaused() && store.isNotificationsEnabled()) {
                     handleNotificationAction(incoming);
+                }
+            } else if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_CALL_CONTROL) {
+                if (!store.isPaused() && store.isNotificationsEnabled()) {
+                    handleCallControl(incoming);
                 }
             } else if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_DISMISS) {
                 if (!store.isPaused() && store.isNotificationsEnabled()) {

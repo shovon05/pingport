@@ -7,6 +7,7 @@ public enum ProtocolMessageType: String, Equatable, Sendable {
     case notificationRemoved
     case notificationReply
     case notificationAction
+    case notificationCallControl
     case notificationDismiss
     case notificationActive
     case deviceInfo
@@ -75,6 +76,7 @@ public struct ProtocolMessage: Equatable, Sendable {
     public let live: NotificationLiveInfo?
     public let actionIndex: Int?
     public let activeIds: [String]?
+    public let callControl: String? // "hangup" or "silence" (never answer)
 
     public init(
         type: ProtocolMessageType,
@@ -106,6 +108,7 @@ public struct ProtocolMessage: Equatable, Sendable {
         self.live = nil
         self.actionIndex = nil
         self.activeIds = nil
+        self.callControl = nil
     }
 
     public static func deviceInfo(
@@ -226,6 +229,27 @@ public struct ProtocolMessage: Equatable, Sendable {
         )
     }
 
+    public static func notificationCallControl(
+        messageCounter: Int64,
+        notificationId: String,
+        control: String,
+        attemptId: String
+    ) throws -> ProtocolMessage {
+        guard messageCounter >= 1,
+              !notificationId.isEmpty,
+              (control == "hangup" || control == "silence"),
+              !attemptId.isEmpty else {
+            throw ProtocolError.invalidJsonPayload
+        }
+        return ProtocolMessage(
+            rawType: .notificationCallControl,
+            messageCounter: messageCounter,
+            notificationId: notificationId,
+            attemptId: attemptId,
+            callControl: control
+        )
+    }
+
     public static func notificationDismiss(
         messageCounter: Int64,
         notificationId: String
@@ -273,7 +297,8 @@ public struct ProtocolMessage: Equatable, Sendable {
         smartReplies: [String]? = nil,
         live: NotificationLiveInfo? = nil,
         actionIndex: Int? = nil,
-        activeIds: [String]? = nil
+        activeIds: [String]? = nil,
+        callControl: String? = nil
     ) {
         self.type = rawType
         self.isDndOn = false
@@ -296,6 +321,7 @@ public struct ProtocolMessage: Equatable, Sendable {
         self.live = live
         self.actionIndex = actionIndex
         self.activeIds = activeIds
+        self.callControl = callControl
     }
 
     /// Canonical compact JSON encoding. For state/ack, matches docs/protocol.md exactly.
@@ -343,6 +369,16 @@ public struct ProtocolMessage: Equatable, Sendable {
                 "notificationId": notificationId ?? ""
             ]
             if let timestamp { dict["timestamp"] = timestamp }
+            return (try? JSONSerialization.data(withJSONObject: dict, options: [])) ?? Data()
+
+        case .notificationCallControl:
+            let dict: [String: Any] = [
+                "type": type.rawValue,
+                "messageCounter": messageCounter,
+                "notificationId": notificationId ?? "",
+                "control": callControl ?? "",
+                "attemptId": attemptId ?? ""
+            ]
             return (try? JSONSerialization.data(withJSONObject: dict, options: [])) ?? Data()
 
         case .notificationDismiss:
@@ -497,6 +533,21 @@ public struct ProtocolMessage: Equatable, Sendable {
                 messageCounter: messageCounter,
                 notificationId: notificationId,
                 actionIndex: Int(actionIndex),
+                attemptId: attemptId
+            )
+
+        case .notificationCallControl:
+            guard dictionary.count == 5,
+                  let messageCounter = strictInt64(dictionary["messageCounter"]),
+                  let notificationId = dictionary["notificationId"] as? String,
+                  let control = dictionary["control"] as? String,
+                  let attemptId = dictionary["attemptId"] as? String else {
+                throw ProtocolError.invalidJsonPayload
+            }
+            return try .notificationCallControl(
+                messageCounter: messageCounter,
+                notificationId: notificationId,
+                control: control,
                 attemptId: attemptId
             )
 

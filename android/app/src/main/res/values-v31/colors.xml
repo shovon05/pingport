@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material You (Android 12+) wallpaper-adaptive dynamic light palette -->
+    <color name="pp_background">@android:color/system_neutral1_10</color>
+    <color name="pp_surface">@android:color/system_neutral1_50</color>
+    <color name="pp_surface_subtle">@android:color/system_neutral2_100</color>
+    <color name="pp_stroke">@android:color/system_neutral2_200</color>
+    <color name="pp_text_primary">@android:color/system_neutral1_900</color>
+    <color name="pp_text_secondary">@android:color/system_neutral2_600</color>
+    <color name="pp_accent">@android:color/system_accent1_600</color>
+    <color name="pp_accent_soft">@android:color/system_accent1_100</color>
+    <color name="pp_on_accent">@android:color/system_neutral1_10</color>
+    <color name="pp_success">#0F766E</color>
+    <color name="pp_success_soft">#DCF3F0</color>
+    <color name="pp_warning">#B45309</color>
+    <color name="pp_warning_soft">#FEF3C7</color>
+    <color name="pp_danger">#B3261E</color>
+    <color name="pp_danger_soft">#F9DEDC</color>
+</resources>

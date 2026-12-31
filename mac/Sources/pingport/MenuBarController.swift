@@ -54,9 +54,11 @@ final class MenuBarController: NSObject {
             }
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             updateSymbol(for: item)
-            let menu = buildMenu()
-            menu.delegate = self
-            item.menu = menu
+            if let button = item.button {
+                button.target = self
+                button.action = #selector(handleStatusItemClick(_:))
+                button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            }
             statusItem = item
         } else if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
@@ -67,9 +69,6 @@ final class MenuBarController: NSObject {
     func refresh() {
         guard let item = statusItem else { return }
         updateSymbol(for: item)
-        let menu = buildMenu()
-        menu.delegate = self
-        item.menu = menu
     }
 
     private func updateSymbol(for item: NSStatusItem) {
@@ -187,6 +186,23 @@ final class MenuBarController: NSObject {
         quitItem.target = self
         menu.addItem(quitItem)
         return menu
+    }
+
+    @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        let isRightClick = event?.type == .rightMouseUp
+            || (event?.modifierFlags.contains(.control) == true)
+        if isRightClick, let item = statusItem {
+            onMenuWillOpen()
+            let menu = buildMenu()
+            menu.delegate = self
+            item.menu = menu
+            item.button?.performClick(nil)
+            item.menu = nil
+            return
+        }
+        onMenuWillOpen()
+        onOpenWindow()
     }
 
     @objc private func handleOpenWindow() { onOpenWindow() }

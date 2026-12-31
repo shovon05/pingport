@@ -68,7 +68,7 @@ public class SettingsActivity extends Activity {
     private static final int MAX_PAIRING_INPUT_LENGTH = 512;
     private static final int REQUEST_POST_NOTIFICATIONS = 401;
     private static final int REQUEST_CAMERA_PERMISSION = 402;
-    private static final String CURRENT_VERSION = "1.4.0";
+    private static final String CURRENT_VERSION = "1.4.1";
 
     private static final PathInterpolator EMPHASIZED_DECEL = new PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f);
     private static final long NAV_ANIM_DURATION_MS = 260L;

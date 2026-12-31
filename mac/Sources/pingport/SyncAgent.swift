@@ -186,6 +186,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         retryFailedApply()
         sendCurrentStateToPeer(reason: "agent-start")
 
+        installMainMenu()
+
         let isPaired = KeychainSecretStore.loadSecret() != nil
         if openWindowOnStart || !isPaired {
             refreshSetupWindow()
@@ -194,6 +196,49 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         }
 
         app.run()
+    }
+
+    @MainActor
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu: enables Cmd+Q to quit cleanly from the PingPort window.
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "PingPort")
+        let quitItem = NSMenuItem(
+            title: "Quit PingPort",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = .command
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // File menu: enables Cmd+W to close/hide the window while sync keeps running.
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        let closeItem = NSMenuItem(
+            title: "Close Window",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
+        closeItem.keyEquivalentModifierMask = .command
+        fileMenu.addItem(closeItem)
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // Edit menu: enables standard Cmd+C / Cmd+V / Cmd+X / Cmd+A inside text fields.
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApplication.shared.mainMenu = mainMenu
     }
 
     private func consumePendingReport() {
@@ -980,7 +1025,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let isPaired = KeychainSecretStore.loadSecret() != nil
         let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
         return ([
-            "Version: 1.4.0 (arm64)",
+            "Version: 1.4.1 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",

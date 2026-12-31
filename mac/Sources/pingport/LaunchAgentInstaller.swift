@@ -1,6 +1,26 @@
 import Foundation
 
 enum LaunchAgentInstaller {
+    /// Always resolves the real executable inside PingPort.app (never a symlink) so macOS
+    /// sees Bundle.main.bundleIdentifier == "com.shovon05.pingport" for UserNotifications.
+    static func resolveBundledExecutablePath() -> String {
+        let fileManager = FileManager.default
+        if let bundleExec = Bundle.main.executableURL?.resolvingSymlinksInPath().path,
+           bundleExec.contains(".app/Contents/MacOS/"),
+           fileManager.fileExists(atPath: bundleExec) {
+            return bundleExec
+        }
+        let candidates = [
+            "/Applications/PingPort.app/Contents/MacOS/pingport",
+            AgentPaths.homeDirectory.appendingPathComponent("Applications/PingPort.app/Contents/MacOS/pingport").path,
+            URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path
+        ]
+        for candidate in candidates where fileManager.fileExists(atPath: candidate) {
+            return candidate
+        }
+        return AgentPaths.installedBinaryUrl.path
+    }
+
     static func install() throws {
         try AgentPaths.ensurePrivateDirectories()
         let fileManager = FileManager.default
@@ -9,10 +29,7 @@ enum LaunchAgentInstaller {
             try fileManager.createDirectory(at: launchAgentsDirectory, withIntermediateDirectories: true)
         }
 
-        let currentExecutable = CommandLine.arguments[0]
-        let executablePath = fileManager.fileExists(atPath: AgentPaths.installedBinaryUrl.path)
-            ? AgentPaths.installedBinaryUrl.path
-            : URL(fileURLWithPath: currentExecutable).standardizedFileURL.path
+        let executablePath = resolveBundledExecutablePath()
 
         LegacyMigration.migrateStateIfNeeded()
         LegacyMigration.migrateKeychainSecretIfNeeded()

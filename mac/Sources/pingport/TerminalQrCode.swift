@@ -1,3 +1,4 @@
+import AppKit
 import CoreImage
 import Foundation
 import PingPortProtocol
@@ -42,7 +43,6 @@ enum TerminalQrCode {
             if shiftedX < 0 || shiftedY < 0 || shiftedX >= width || shiftedY >= height {
                 return false
             }
-            // Flip Y because CoreImage bitmap origin is bottom-left.
             let row = (height - 1) - shiftedY
             return bitmap[row * width + shiftedX] < 128
         }
@@ -66,5 +66,23 @@ enum TerminalQrCode {
             y += 2
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Generates a crisp, quiet-zone-padded NSImage QR code for the native SwiftUI window.
+    static func renderImage(text: String, scale: CGFloat = 10) -> NSImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator"),
+              let inputData = text.data(using: .utf8) else {
+            return nil
+        }
+        filter.setValue(inputData, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let outputImage = filter.outputImage else {
+            return nil
+        }
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let image = NSImage(size: rep.size)
+        image.addRepresentation(rep)
+        return image
     }
 }

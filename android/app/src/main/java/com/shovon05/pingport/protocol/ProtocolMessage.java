@@ -16,7 +16,8 @@ public final class ProtocolMessage {
         NOTIFICATION_POSTED("notificationPosted"),
         NOTIFICATION_REMOVED("notificationRemoved"),
         NOTIFICATION_REPLY("notificationReply"),
-        NOTIFICATION_DISMISS("notificationDismiss");
+        NOTIFICATION_DISMISS("notificationDismiss"),
+        DEVICE_INFO("deviceInfo");
 
         private final String wireValue;
 
@@ -50,6 +51,7 @@ public final class ProtocolMessage {
     private final Boolean hasReplyAction;
     private final String replyText;
     private final String attemptId;
+    private final String deviceName;
 
     public ProtocolMessage(MessageType type, boolean isDndOn, long stateVersion, long messageCounter)
             throws ProtocolException {
@@ -69,6 +71,7 @@ public final class ProtocolMessage {
         this.hasReplyAction = null;
         this.replyText = null;
         this.attemptId = null;
+        this.deviceName = null;
     }
 
     private ProtocolMessage(
@@ -80,7 +83,8 @@ public final class ProtocolMessage {
             String text,
             Boolean hasReplyAction,
             String replyText,
-            String attemptId) {
+            String attemptId,
+            String deviceName) {
         this.type = type;
         this.isDndOn = false;
         this.stateVersion = 0L;
@@ -92,6 +96,21 @@ public final class ProtocolMessage {
         this.hasReplyAction = hasReplyAction;
         this.replyText = replyText;
         this.attemptId = attemptId;
+        this.deviceName = deviceName;
+    }
+
+    public static ProtocolMessage deviceInfo(long messageCounter, String deviceName)
+            throws ProtocolException {
+        String trimmed = deviceName == null ? "" : deviceName.trim();
+        if (messageCounter < 1 || trimmed.isEmpty()) {
+            throw new ProtocolException("Invalid deviceInfo fields");
+        }
+        String safe = trimmed.replace("\0", "");
+        if (safe.length() > 64) {
+            safe = safe.substring(0, 64);
+        }
+        return new ProtocolMessage(
+                MessageType.DEVICE_INFO, messageCounter, null, null, null, null, null, null, null, safe);
     }
 
     public static ProtocolMessage notificationPosted(
@@ -113,6 +132,7 @@ public final class ProtocolMessage {
                 text == null ? "" : text,
                 hasReplyAction,
                 null,
+                null,
                 null);
     }
 
@@ -125,6 +145,7 @@ public final class ProtocolMessage {
                 MessageType.NOTIFICATION_REMOVED,
                 messageCounter,
                 notificationId,
+                null,
                 null,
                 null,
                 null,
@@ -151,7 +172,8 @@ public final class ProtocolMessage {
                 null,
                 null,
                 replyText,
-                attemptId);
+                attemptId,
+                null);
     }
 
     public static ProtocolMessage notificationDismiss(long messageCounter, String notificationId)
@@ -163,6 +185,7 @@ public final class ProtocolMessage {
                 MessageType.NOTIFICATION_DISMISS,
                 messageCounter,
                 notificationId,
+                null,
                 null,
                 null,
                 null,
@@ -182,6 +205,7 @@ public final class ProtocolMessage {
     public Boolean getHasReplyAction() { return hasReplyAction; }
     public String getReplyText() { return replyText; }
     public String getAttemptId() { return attemptId; }
+    public String getDeviceName() { return deviceName; }
 
     public byte[] encodeJson() {
         String json;
@@ -214,6 +238,11 @@ public final class ProtocolMessage {
                         + ",\"notificationId\":" + quoteJson(notificationId)
                         + ",\"replyText\":" + quoteJson(replyText)
                         + ",\"attemptId\":" + quoteJson(attemptId) + "}";
+                break;
+            case DEVICE_INFO:
+                json = "{\"type\":\"" + type.getWireValue()
+                        + "\",\"messageCounter\":" + messageCounter
+                        + ",\"deviceName\":" + quoteJson(deviceName) + "}";
                 break;
             default:
                 throw new IllegalStateException("Unhandled type: " + type);
@@ -308,6 +337,17 @@ public final class ProtocolMessage {
                 }
                 return notificationDismiss((Long) counter, (String) id);
             }
+            case DEVICE_INFO: {
+                if (fields.size() != 3) {
+                    throw new ProtocolException("Expected exactly 3 JSON fields for deviceInfo");
+                }
+                Object counter = fields.get("messageCounter");
+                Object name = fields.get("deviceName");
+                if (!(counter instanceof Long) || !(name instanceof String)) {
+                    throw new ProtocolException("Invalid deviceInfo field types");
+                }
+                return deviceInfo((Long) counter, (String) name);
+            }
             default:
                 throw new ProtocolException("Unsupported message type");
         }
@@ -354,14 +394,15 @@ public final class ProtocolMessage {
                 && Objects.equals(text, that.text)
                 && Objects.equals(hasReplyAction, that.hasReplyAction)
                 && Objects.equals(replyText, that.replyText)
-                && Objects.equals(attemptId, that.attemptId);
+                && Objects.equals(attemptId, that.attemptId)
+                && Objects.equals(deviceName, that.deviceName);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(
                 type, isDndOn, stateVersion, messageCounter,
-                notificationId, appName, title, text, hasReplyAction, replyText, attemptId);
+                notificationId, appName, title, text, hasReplyAction, replyText, attemptId, deviceName);
     }
 
     @Override

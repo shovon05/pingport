@@ -34,17 +34,12 @@ ACTUAL_SHA="$(shasum -a 256 "${TMP_DIR}/${BINARY_NAME}" | awk '{print $1}')"
 
 if [[ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]]; then
   echo "Error: SHA-256 checksum mismatch for ${BINARY_NAME}!" >&2
-  echo "  expected: ${EXPECTED_SHA}" >&2
-  echo "  actual:   ${ACTUAL_SHA}" >&2
   exit 1
 fi
 
-# Package into a minimal LSUIElement .app bundle (no Dock icon) so macOS
-# UserNotifications popups and inline replies work natively.
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 install -m 0755 "${TMP_DIR}/${BINARY_NAME}" "${APP_BUNDLE}/Contents/MacOS/${BINARY_NAME}"
 
-# Fetch and verify PingPort.icns if available in the release; otherwise use local repo copy.
 ICON_INSTALLED="false"
 if curl -fsSL "${BASE_URL}/PingPort.icns" -o "${TMP_DIR}/PingPort.icns" 2>/dev/null \
   && curl -fsSL "${BASE_URL}/PingPort.icns.sha256" -o "${TMP_DIR}/PingPort.icns.sha256" 2>/dev/null; then
@@ -53,8 +48,6 @@ if curl -fsSL "${BASE_URL}/PingPort.icns" -o "${TMP_DIR}/PingPort.icns" 2>/dev/n
   if [[ "${EXPECTED_ICON_SHA}" == "${ACTUAL_ICON_SHA}" ]]; then
     install -m 0644 "${TMP_DIR}/PingPort.icns" "${APP_BUNDLE}/Contents/Resources/PingPort.icns"
     ICON_INSTALLED="true"
-  else
-    echo "Warning: PingPort.icns checksum mismatch; skipping icon." >&2
   fi
 fi
 
@@ -81,9 +74,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSUserNotificationAlertStyle</key>
@@ -92,17 +85,17 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-# Ad-hoc signed bundle (not notarized; no Apple Developer account used).
 codesign --force --deep --sign - "${APP_BUNDLE}"
 
 mkdir -p "${INSTALL_DIR}"
 ln -sf "${APP_BUNDLE}/Contents/MacOS/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
 
-# Temporary compatibility alias for the old `ams` CLI command.
 if [[ ! -e "${LEGACY_LINK}" || -L "${LEGACY_LINK}" ]]; then
   ln -sf "${INSTALL_DIR}/${BINARY_NAME}" "${LEGACY_LINK}"
-  echo "Created temporary compatibility alias: ${LEGACY_LINK} -> ${INSTALL_DIR}/${BINARY_NAME}"
 fi
 
-echo "Installed ${APP_BUNDLE} and linked ${INSTALL_DIR}/${BINARY_NAME} (checksum verified)."
-"${INSTALL_DIR}/${BINARY_NAME}" install
+# Run install from the canonical bundle executable path (not the symlink)
+# so macOS UserNotifications sees com.shovon05.pingport properly.
+"${APP_BUNDLE}/Contents/MacOS/${BINARY_NAME}" install
+open -a "${APP_BUNDLE}" || true
+echo "Installed ${APP_BUNDLE} and started PingPort."

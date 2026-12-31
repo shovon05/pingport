@@ -1,7 +1,10 @@
 package com.shovon05.pingport;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -27,8 +30,8 @@ import com.shovon05.pingport.storage.SyncPreferencesStore;
 import java.util.List;
 
 /**
- * Calm, native Day/Night settings screen with status pills, pairing controls,
- * privacy-first in-memory Sent-to-Mac notification log, permissions, and drawer toggle.
+ * Calm, native Day/Night settings screen with guided permission popups, device naming,
+ * native QR scanner + clipboard paste, in-memory Sent-to-Mac log, and app drawer toggle.
  */
 public class SettingsActivity extends Activity {
     private static final String LAUNCHER_ALIAS_CLASS = "com.shovon05.pingport.LauncherAlias";
@@ -36,13 +39,16 @@ public class SettingsActivity extends Activity {
 
     private SyncPreferencesStore store;
     private NotificationManager notificationManager;
+    private TextView headerSubtitle;
     private TextView pairingPill;
     private TextView syncPill;
     private TextView statusTextView;
     private Button pauseToggleButton;
+    private EditText deviceNameInput;
     private EditText pairingCodeInput;
     private LinearLayout sentLogContainer;
     private Switch showInDrawerSwitch;
+    private boolean permissionPromptShownThisSession;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,13 +58,27 @@ public class SettingsActivity extends Activity {
         store = new SyncPreferencesStore(this);
         notificationManager = getSystemService(NotificationManager.class);
 
+        headerSubtitle = findViewById(R.id.headerSubtitle);
         pairingPill = findViewById(R.id.pairingPill);
         syncPill = findViewById(R.id.syncPill);
         statusTextView = findViewById(R.id.statusTextView);
         pauseToggleButton = findViewById(R.id.pauseToggleButton);
+        deviceNameInput = findViewById(R.id.deviceNameInput);
         pairingCodeInput = findViewById(R.id.pairingCodeInput);
         sentLogContainer = findViewById(R.id.sentLogContainer);
         showInDrawerSwitch = findViewById(R.id.showInDrawerSwitch);
+
+        deviceNameInput.setText(store.getDeviceName());
+
+        findViewById(R.id.saveDeviceNameButton).setOnClickListener(view -> {
+            String newName = deviceNameInput.getText().toString().trim();
+            if (!newName.isEmpty()) {
+                store.saveDeviceName(newName);
+                PingPortListenerService.triggerSendDeviceInfo();
+                Toast.makeText(this, "Device name saved", Toast.LENGTH_SHORT).show();
+                refreshUi();
+            }
+        });
 
         findViewById(R.id.grantListenerButton).setOnClickListener(
                 view -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
@@ -76,6 +96,22 @@ public class SettingsActivity extends Activity {
 
         findViewById(R.id.clearLogButton).setOnClickListener(view -> SentNotificationLog.clear());
         findViewById(R.id.scanQrButton).setOnClickListener(view -> startQrScan());
+
+        findViewById(R.id.pasteClipboardButton).setOnClickListener(view -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                ClipData clip = clipboard.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                    String text = clip.getItemAt(0).getText().toString().trim();
+                    pairingCodeInput.setText(text);
+                    if (text.startsWith("pingport1:") || text.startsWith("ams1:")) {
+                        completePairingFromString(text);
+                    }
+                    return;
+                }
+            }
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
+        });
 
         findViewById(R.id.pastePairButton).setOnClickListener(view -> {
             String rawCode = pairingCodeInput.getText().toString();
@@ -98,12 +134,49 @@ public class SettingsActivity extends Activity {
         super.onResume();
         SentNotificationLog.setChangeListener(() -> runOnUiThread(this::renderSentLog));
         refreshUi();
+        promptForMissingPermissionsOnce();
     }
 
     @Override
     protected void onPause() {
         SentNotificationLog.setChangeListener(null);
         super.onPause();
+    }
+
+    private void promptForMissingPermissionsOnce() {
+        if (permissionPromptShownThisSession) {
+            return;
+        }
+        boolean hasPolicyAccess = notificationManager != null
+                && notificationManager.isNotificationPolicyAccessGranted();
+        boolean hasListenerAccess = isNotificationListenerEnabled();
+        if (hasListenerAccess && hasPolicyAccess) {
+            return;
+        }
+        permissionPromptShownThisSession = true;
+
+        String message = !hasListenerAccess
+                ? "PingPort needs Notification access to mirror notifications to your Mac and keep Do Not Disturb in sync. (On Android 14+/HyperOS this also enables Modes/DND access automatically.)"
+                : "PingPort needs Do Not Disturb access to switch DND when your Mac changes Focus.";
+
+        Intent targetIntent = !hasListenerAccess
+                ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                : new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Enable PingPort Access")
+                .setMessage(message)
+                .setPositiveButton("Open Settings", (dialog, which) -> startActivity(targetIntent))
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    private boolean isNotificationListenerEnabled() {
+        String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        if (enabled == null || enabled.isEmpty()) {
+            return false;
+        }
+        return enabled.contains(getPackageName() + "/");
     }
 
     private void startQrScan() {
@@ -122,12 +195,12 @@ public class SettingsActivity extends Activity {
                     })
                     .addOnFailureListener(exception -> Toast.makeText(
                             this,
-                            "QR scanner unavailable; paste the pairing code instead.",
+                            "QR scanner unavailable; tap Paste code instead.",
                             Toast.LENGTH_LONG).show());
         } catch (RuntimeException exception) {
             Toast.makeText(
                     this,
-                    "QR scanner unavailable; paste the pairing code instead.",
+                    "QR scanner unavailable; tap Paste code instead.",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -142,7 +215,8 @@ public class SettingsActivity extends Activity {
             store.savePairing(pairing.getSecret(), pairing.getHost(), pairing.getPort());
             pairingCodeInput.setText("");
             PingPortListenerService.triggerImmediateSync(this, "pair");
-            Toast.makeText(this, "Pairing saved; contacting Mac", Toast.LENGTH_SHORT).show();
+            PingPortListenerService.triggerSendDeviceInfo();
+            Toast.makeText(this, "Pairing saved; connecting to Mac", Toast.LENGTH_SHORT).show();
             refreshUi();
         } catch (ProtocolException exception) {
             Toast.makeText(this, "Invalid pairing code", Toast.LENGTH_SHORT).show();
@@ -171,6 +245,16 @@ public class SettingsActivity extends Activity {
         boolean isPaused = store.isPaused();
         boolean hasPolicyAccess = notificationManager != null
                 && notificationManager.isNotificationPolicyAccessGranted();
+        boolean hasListenerAccess = isNotificationListenerEnabled();
+        String peerName = store.getPeerName();
+
+        if (isPaired && peerName != null && !peerName.isEmpty()) {
+            headerSubtitle.setText("Synced with " + peerName);
+        } else if (isPaired) {
+            headerSubtitle.setText("Synced with Mac");
+        } else {
+            headerSubtitle.setText(R.string.heading_subtitle);
+        }
 
         pairingPill.setText(isPaired ? "Paired" : "Not paired");
         tintPill(
@@ -185,7 +269,9 @@ public class SettingsActivity extends Activity {
                 getColor(isPaused ? R.color.pp_warning : R.color.pp_accent));
 
         statusTextView.setText(
-                "DND access: " + (hasPolicyAccess ? "granted" : "missing")
+                "This phone: " + store.getDeviceName()
+                        + "\nNotifications: " + (hasListenerAccess ? "granted" : "missing")
+                        + "  ·  DND: " + (hasPolicyAccess ? "granted" : "missing")
                         + "\nLast sync: " + store.getLastSyncText());
 
         pauseToggleButton.setText(isPaused ? R.string.button_resume : R.string.button_pause);
@@ -237,9 +323,8 @@ public class SettingsActivity extends Activity {
 
             LinearLayout leftColumn = new LinearLayout(this);
             leftColumn.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams leftParams =
-                    new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            leftColumn.setLayoutParams(leftParams);
+            leftColumn.setLayoutParams(
+                    new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView appLine = new TextView(this);
             appLine.setText(entry.appName);

@@ -35,6 +35,8 @@ public final class SyncPreferencesStore {
     private static final String KEY_LAST_ACCEPTED_COUNTER = "last_accepted_counter";
     private static final String KEY_IS_PAUSED = "is_paused";
     private static final String KEY_LAST_SYNC = "last_sync";
+    private static final String KEY_DEVICE_NAME = "device_name";
+    private static final String KEY_PEER_NAME = "peer_name";
 
     private final SharedPreferences preferences;
     private static volatile byte[] cachedSecret;
@@ -118,6 +120,7 @@ public final class SyncPreferencesStore {
                 .remove(KEY_SECRET_IV)
                 .remove(KEY_MAC_HOST)
                 .remove(KEY_MAC_PORT)
+                .remove(KEY_PEER_NAME)
                 .putLong(KEY_OUTGOING_COUNTER, 0L)
                 .putLong(KEY_LAST_ACCEPTED_COUNTER, 0L)
                 .putString(KEY_LAST_SYNC, "unpaired")
@@ -205,6 +208,38 @@ public final class SyncPreferencesStore {
 
     public synchronized void saveLastSyncText(String text) {
         preferences.edit().putString(KEY_LAST_SYNC, text).apply();
+    }
+
+    public synchronized String getDeviceName() {
+        String stored = preferences.getString(KEY_DEVICE_NAME, null);
+        if (stored != null && !stored.trim().isEmpty()) {
+            return stored.trim();
+        }
+        String model = android.os.Build.MODEL;
+        return (model != null && !model.trim().isEmpty()) ? model.trim() : "Android Phone";
+    }
+
+    public synchronized void saveDeviceName(String name) {
+        if (name == null) return;
+        String safe = name.replace("\0", "").trim();
+        if (safe.isEmpty()) return;
+        if (safe.length() > 64) {
+            safe = safe.substring(0, 64);
+        }
+        preferences.edit().putString(KEY_DEVICE_NAME, safe).apply();
+    }
+
+    public synchronized String getPeerName() {
+        return preferences.getString(KEY_PEER_NAME, null);
+    }
+
+    public synchronized void savePeerName(String name) {
+        if (name == null || name.trim().isEmpty()) return;
+        String safe = name.replace("\0", "").trim();
+        if (safe.equals(preferences.getString(KEY_PEER_NAME, null))) {
+            return;
+        }
+        preferences.edit().putString(KEY_PEER_NAME, safe).apply();
     }
 
     private SecretKey getOrCreateWrapperKey() throws Exception {

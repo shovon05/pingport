@@ -83,6 +83,13 @@ public class PingPortListenerService extends NotificationListenerService {
         }
     }
 
+    public static void triggerSendDeviceInfo() {
+        PingPortListenerService instance = activeInstance;
+        if (instance != null) {
+            instance.sendDeviceInfoAsync();
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -100,6 +107,7 @@ public class PingPortListenerService extends NotificationListenerService {
         registerNetworkCallback();
         seedInitialLocalStateIfNeeded();
         sendCurrentStateAsync("listener-connected");
+        sendDeviceInfoAsync();
     }
 
     @Override
@@ -393,6 +401,8 @@ public class PingPortListenerService extends NotificationListenerService {
                 if (!store.isPaused()) {
                     handleNotificationDismiss(incoming);
                 }
+            } else if (incoming.getType() == ProtocolMessage.MessageType.DEVICE_INFO) {
+                store.savePeerName(incoming.getDeviceName());
             } else if (incoming.getType() == ProtocolMessage.MessageType.STATE
                     || incoming.getType() == ProtocolMessage.MessageType.ACK) {
                 StateMerger.SyncState current = store.getSyncState();
@@ -472,6 +482,18 @@ public class PingPortListenerService extends NotificationListenerService {
                 }
             }
         });
+    }
+
+    private void sendDeviceInfoAsync() {
+        String myName = store.getDeviceName();
+        sendNotificationMessageAsync(
+                () -> {
+                    long counter = store.allocateAndPersistNextOutgoingCounter();
+                    return ProtocolMessage.deviceInfo(counter, myName);
+                },
+                null,
+                null,
+                null);
     }
 
     private void sendCurrentStateAsync(String reason) {

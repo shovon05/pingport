@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 import PingPortProtocol
 
-/// Coordinates TCP transport, Bonjour, Unix control socket, Shortcuts runner, Keychain, and pairing window.
+/// Coordinates TCP transport, Bonjour, Unix control socket, Shortcuts runner, Keychain,
+/// native menu bar item, Setup/Pairing SwiftUI window, and pairing window.
 final class SyncAgent: @unchecked Sendable {
     private let stateStore = AgentStateStore()
     private let shortcutRunner = ShortcutRunner()
@@ -12,6 +13,7 @@ final class SyncAgent: @unchecked Sendable {
     private var controlServer: UnixControlSocketServer?
     private var eventMonitor: SystemEventMonitor?
     private var menuBarController: MenuBarController?
+    private var setupWindowController: SetupWindowController?
     private let sendQueue = DispatchQueue(label: "com.shovon05.pingport.sender")
     private let pairingLock = NSLock()
     private var pendingPairingSecret: Data?
@@ -20,7 +22,7 @@ final class SyncAgent: @unchecked Sendable {
     private var relayedNotificationCount: Int = 0
 
     @MainActor
-    func runForever() throws {
+    func runForever(openWindowOnStart: Bool = false) throws {
         try AgentPaths.ensurePrivateDirectories()
         LegacyMigration.migrateStateIfNeeded()
         LegacyMigration.migrateKeychainSecretIfNeeded()
@@ -59,7 +61,40 @@ final class SyncAgent: @unchecked Sendable {
         eventMonitor = monitor
 
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        app.setActivationPolicy(.accessory)
+
+        let windowController = SetupWindowController()
+        windowController.viewModel.onRefreshRequested = { [weak self] in
+            self?.refreshSetupWindow()
+        }
+        windowController.viewModel.onSaveDeviceName = { [weak self] newName in
+            self?.updateDeviceName(newName)
+        }
+        windowController.viewModel.onRequestNotifications = { [weak self] in
+            guard let agent = self else { return }
+            agent.notificationMirrorManager?.requestAuthorizationIfNeeded { _ in
+                Task { @MainActor in
+                    agent.refreshSetupWindow()
+                }
+            }
+        }
+        windowController.viewModel.onGeneratePairing = { [weak self] in
+            self?.openPairingWindowAndFormat()
+        }
+        windowController.viewModel.onTogglePause = { [weak self] in
+            guard let self else { return }
+            let paused = self.stateStore.snapshot().isPaused
+            _ = self.handleControlCommand(paused ? "resume" : "pause")
+            self.refreshSetupWindow()
+        }
+        windowController.viewModel.onUnpair = { [weak self] in
+            _ = self?.handleControlCommand("unpair")
+            self?.refreshSetupWindow()
+        }
+        windowController.viewModel.onOpenLogs = {
+            NSWorkspace.shared.open(AgentPaths.logFileUrl)
+        }
+        setupWindowController = windowController
 
         let controller = MenuBarController(
             statusProvider: { [weak self] in
@@ -70,6 +105,13 @@ final class SyncAgent: @unchecked Sendable {
             },
             isPausedProvider: { [weak self] in
                 self?.stateStore.snapshot().isPaused ?? false
+            },
+            onOpenWindow: { [weak self] in
+                self?.setupWindowController?.show(generateQrIfUnpaired: true)
+            },
+            onShowPairingQr: { [weak self] in
+                self?.setupWindowController?.show(generateQrIfUnpaired: false)
+                self?.setupWindowController?.viewModel.generateNewQr()
             },
             onTogglePause: { [weak self] in
                 guard let self else { return }
@@ -84,11 +126,76 @@ final class SyncAgent: @unchecked Sendable {
             }
         )
         controller.setEnabled(initialState.isMenuBarEnabled)
-        self.menuBarController = controller
+        menuBarController = controller
 
-        AgentPaths.appendLog("agent started on port \(initialState.listenPort)")
+        AgentPaths.appendLog("agent started on port \(initialState.listenPort) bundled=\(mirrorManager.isBundled)")
         sendCurrentStateToPeer(reason: "agent-start")
+
+        let isPaired = KeychainSecretStore.loadSecret() != nil
+        if openWindowOnStart || !isPaired {
+            refreshSetupWindow()
+            windowController.show(generateQrIfUnpaired: !isPaired)
+        }
+
         app.run()
+    }
+
+    @MainActor
+    private func refreshSetupWindow() {
+        let state = stateStore.snapshot()
+        let isPaired = KeychainSecretStore.loadSecret() != nil
+        statsLock.lock()
+        let relayed = relayedNotificationCount
+        statsLock.unlock()
+
+        setupWindowController?.viewModel.applySnapshot(
+            deviceName: state.effectiveDeviceName,
+            peerName: state.peerName,
+            isPaired: isPaired,
+            isPaused: state.isPaused,
+            isDndOn: state.isDndOn,
+            lastSyncText: state.lastSyncIso ?? "Never",
+            relayedCount: relayed,
+            isBundled: notificationMirrorManager?.isBundled ?? false
+        )
+
+        let shortcuts = ShortcutRunner.shortcutStatus()
+        setupWindowController?.viewModel.hasShortcutOn = shortcuts.hasOn
+        setupWindowController?.viewModel.hasShortcutOff = shortcuts.hasOff
+
+        notificationMirrorManager?.checkAuthorizationStatus { [weak self] status in
+            let allowed = (status == .authorized || status == .provisional)
+            Task { @MainActor [weak self] in
+                self?.setupWindowController?.viewModel.notificationsAllowed = allowed
+            }
+        }
+    }
+
+    private func updateDeviceName(_ rawName: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let safe = String(trimmed.replacingOccurrences(of: "\0", with: "").prefix(64))
+        try? stateStore.update { $0.deviceName = safe }
+        sendDeviceInfoToPeer()
+        refreshMenuBar()
+    }
+
+    private func openPairingWindowAndFormat() -> String? {
+        do {
+            let secret = try ProtocolKeys.generateRandomBytes(count: ProtocolConstants.secretLength)
+            pairingLock.lock()
+            pendingPairingSecret = secret
+            pendingPairingExpiresAt = Date().addingTimeInterval(ProtocolConstants.pairingWindowSeconds)
+            pairingLock.unlock()
+
+            let port = stateStore.snapshot().listenPort
+            let host = localBonjourHostname()
+            let pairing = try PairingString(secret: secret, host: host, port: port)
+            AgentPaths.appendLog("pairing window opened for 120 seconds")
+            return pairing.formatted()
+        } catch {
+            return nil
+        }
     }
 
     private func handleControlCommand(_ rawCommand: String) -> String {
@@ -96,6 +203,13 @@ final class SyncAgent: @unchecked Sendable {
         guard let verb = parts.first else { return "error: empty command" }
 
         switch verb {
+        case "open":
+            Task { @MainActor [weak self] in
+                self?.refreshSetupWindow()
+                self?.setupWindowController?.show(generateQrIfUnpaired: true)
+            }
+            return "ok"
+
         case "report":
             guard parts.count == 2, (parts[1] == "on" || parts[1] == "off") else {
                 return "error: expected report on|off"
@@ -118,27 +232,17 @@ final class SyncAgent: @unchecked Sendable {
                 AgentPaths.appendLog("local report: dnd=\(updated.isDndOn) v=\(updated.stateVersion)")
                 sendCurrentStateToPeer(reason: "user-report")
                 refreshMenuBar()
+                Task { @MainActor [weak self] in self?.refreshSetupWindow() }
                 return "ok"
             } catch {
                 return "error: failed to save state"
             }
 
         case "pair":
-            do {
-                let secret = try ProtocolKeys.generateRandomBytes(count: ProtocolConstants.secretLength)
-                pairingLock.lock()
-                pendingPairingSecret = secret
-                pendingPairingExpiresAt = Date().addingTimeInterval(ProtocolConstants.pairingWindowSeconds)
-                pairingLock.unlock()
-
-                let port = stateStore.snapshot().listenPort
-                let host = localBonjourHostname()
-                let pairing = try PairingString(secret: secret, host: host, port: port)
-                AgentPaths.appendLog("pairing window opened for 120 seconds")
-                return "pair:\(pairing.formatted())"
-            } catch {
+            guard let formatted = openPairingWindowAndFormat() else {
                 return "error: failed to start pairing"
             }
+            return "pair:\(formatted)"
 
         case "unpair":
             KeychainSecretStore.deleteSecret()
@@ -148,6 +252,7 @@ final class SyncAgent: @unchecked Sendable {
             pairingLock.unlock()
             try? stateStore.update { state in
                 state.peerHost = nil
+                state.peerName = nil
                 state.outgoingCounter = 0
                 state.lastAcceptedCounter = 0
                 state.lastSyncResult = "unpaired"
@@ -195,7 +300,6 @@ final class SyncAgent: @unchecked Sendable {
         var completedNewPairing = false
         var promotedSecret: Data?
 
-        // Try active Keychain secret first.
         if let storedSecret = KeychainSecretStore.loadSecret(),
            let keys = try? ProtocolKeys(pairingSecret: storedSecret),
            let message = try? FrameCodec.decode(
@@ -208,7 +312,6 @@ final class SyncAgent: @unchecked Sendable {
             activeKeys = keys
         }
 
-        // If no active match, check unexpired 2-minute pairing window candidate.
         if decodedMessage == nil {
             let candidate: Data? = {
                 pairingLock.lock()
@@ -237,7 +340,6 @@ final class SyncAgent: @unchecked Sendable {
         }
 
         guard let message = decodedMessage, let keys = activeKeys else {
-            // Close silently on invalid length, auth, version, sender, or counter.
             return nil
         }
 
@@ -253,6 +355,13 @@ final class SyncAgent: @unchecked Sendable {
             pendingPairingExpiresAt = nil
             pairingLock.unlock()
             AgentPaths.appendLog("pairing completed")
+            sendDeviceInfoToPeer()
+            Task { @MainActor [weak self] in
+                self?.setupWindowController?.viewModel.pairingQrImage = nil
+                self?.setupWindowController?.viewModel.pairingString = nil
+                self?.setupWindowController?.viewModel.statusNotice = "Paired successfully!"
+                self?.refreshSetupWindow()
+            }
         }
 
         var shouldApplyDnd: Bool?
@@ -260,16 +369,33 @@ final class SyncAgent: @unchecked Sendable {
         let responseState: SyncState
 
         switch message.type {
+        case .deviceInfo:
+            do {
+                let result = try stateStore.update { state -> (Int64, SyncState) in
+                    if completedNewPairing { state.outgoingCounter = 0 }
+                    state.lastAcceptedCounter = message.messageCounter
+                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
+                    if let name = message.deviceName, !name.isEmpty {
+                        state.peerName = name
+                    }
+                    state.outgoingCounter += 1
+                    return (state.outgoingCounter, state.syncState)
+                }
+                responseCounter = result.0
+                responseState = result.1
+                shouldApplyDnd = nil
+                refreshMenuBar()
+                Task { @MainActor [weak self] in self?.refreshSetupWindow() }
+            } catch {
+                return nil
+            }
+
         case .notificationPosted:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
-                    if completedNewPairing {
-                        state.outgoingCounter = 0
-                    }
+                    if completedNewPairing { state.outgoingCounter = 0 }
                     state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty {
-                        state.peerHost = remoteIp
-                    }
+                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
                     state.outgoingCounter += 1
                     return (state.outgoingCounter, state.syncState, state.isPaused)
                 }
@@ -288,6 +414,7 @@ final class SyncAgent: @unchecked Sendable {
                     )
                 }
                 shouldApplyDnd = nil
+                refreshMenuBar()
             } catch {
                 return nil
             }
@@ -295,13 +422,9 @@ final class SyncAgent: @unchecked Sendable {
         case .notificationRemoved:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState) in
-                    if completedNewPairing {
-                        state.outgoingCounter = 0
-                    }
+                    if completedNewPairing { state.outgoingCounter = 0 }
                     state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty {
-                        state.peerHost = remoteIp
-                    }
+                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
                     state.outgoingCounter += 1
                     return (state.outgoingCounter, state.syncState)
                 }
@@ -318,13 +441,9 @@ final class SyncAgent: @unchecked Sendable {
         case .state, .ack:
             do {
                 let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
-                    if completedNewPairing {
-                        state.outgoingCounter = 0
-                    }
+                    if completedNewPairing { state.outgoingCounter = 0 }
                     state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty {
-                        state.peerHost = remoteIp
-                    }
+                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
                     let merge = StateMerger.merge(
                         current: state.syncState,
                         incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
@@ -353,7 +472,6 @@ final class SyncAgent: @unchecked Sendable {
             }
 
         case .notificationReply, .notificationDismiss:
-            // Unexpected direction for Mac receiver; drop silently.
             return nil
         }
 
@@ -377,8 +495,15 @@ final class SyncAgent: @unchecked Sendable {
         )
     }
 
+    private func sendDeviceInfoToPeer() {
+        let name = stateStore.snapshot().effectiveDeviceName
+        sendFrameAsync { counter in
+            try ProtocolMessage.deviceInfo(messageCounter: counter, deviceName: name)
+        }
+    }
+
     private func sendNotificationReply(notificationId: String, replyText: String) {
-        sendNotificationAction { counter in
+        sendFrameAsync { counter in
             try ProtocolMessage.notificationReply(
                 messageCounter: counter,
                 notificationId: notificationId,
@@ -389,7 +514,7 @@ final class SyncAgent: @unchecked Sendable {
     }
 
     private func sendNotificationDismiss(notificationId: String) {
-        sendNotificationAction { counter in
+        sendFrameAsync { counter in
             try ProtocolMessage.notificationDismiss(
                 messageCounter: counter,
                 notificationId: notificationId
@@ -397,7 +522,7 @@ final class SyncAgent: @unchecked Sendable {
         }
     }
 
-    private func sendNotificationAction(_ builder: @escaping @Sendable (Int64) throws -> ProtocolMessage) {
+    private func sendFrameAsync(_ builder: @escaping @Sendable (Int64) throws -> ProtocolMessage) {
         sendQueue.async { [weak self] in
             guard let self else { return }
             let snapshot = self.stateStore.snapshot()
@@ -448,7 +573,6 @@ final class SyncAgent: @unchecked Sendable {
                 return
             }
 
-            // Persist outgoing counter BEFORE sending.
             guard let counterAndState = try? self.stateStore.update({ state -> (Int64, SyncState) in
                 state.outgoingCounter += 1
                 return (state.outgoingCounter, state.syncState)
@@ -516,9 +640,10 @@ final class SyncAgent: @unchecked Sendable {
     private func shortStatusLine() -> String {
         let state = stateStore.snapshot()
         let paired = KeychainSecretStore.loadSecret() != nil
-        if !paired { return "Not paired" }
+        if !paired { return "Not paired — click Open PingPort" }
         if state.isPaused { return "Sync paused" }
-        return state.isDndOn ? "Active · DND On (last known)" : "Active · DND Off (last known)"
+        let peer = state.peerName ?? "phone"
+        return state.isDndOn ? "\(peer) · DND On (last known)" : "\(peer) · DND Off (last known)"
     }
 
     private func menuDetailLine() -> String {
@@ -527,14 +652,15 @@ final class SyncAgent: @unchecked Sendable {
         statsLock.unlock()
         let state = stateStore.snapshot()
         let syncText = state.lastSyncResult ?? "no sync yet"
-        return "\(relayed) relayed this session · \(syncText)"
+        return "\(relayed) relayed · \(syncText)"
     }
 
     private func detailedStatus() -> String {
         let state = stateStore.snapshot()
         let isPaired = KeychainSecretStore.loadSecret() != nil
         return [
-            "Paired: \(isPaired ? "yes" : "no")",
+            "Device name: \(state.effectiveDeviceName)",
+            "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",
             "Menu bar icon: \(state.isMenuBarEnabled ? "on" : "off")",
             "Listen port: \(state.listenPort)",

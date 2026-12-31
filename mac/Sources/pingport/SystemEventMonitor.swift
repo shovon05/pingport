@@ -2,13 +2,20 @@ import AppKit
 import Foundation
 import Network
 
-/// Event-driven monitor for Mac wake and network path changes (no polling, no timers).
+/// Event-driven monitor for Mac wake and genuine network interface transitions (no polling, no timers).
+/// Deduplicates identical NWPathMonitor callbacks so idle Macs never spam recovery sends.
 final class SystemEventMonitor: @unchecked Sendable {
+    private struct PathSignature: Equatable {
+        let status: NWPath.Status
+        let interfaceName: String
+        let isExpensive: Bool
+    }
+
     private let pathMonitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.shovon05.pingport.events")
     private var wakeObserver: NSObjectProtocol?
     private let onRecoveryEvent: @Sendable (String) -> Void
-    private var lastPathStatus: NWPath.Status?
+    private var lastSignature: PathSignature?
 
     init(onRecoveryEvent: @escaping @Sendable (String) -> Void) {
         self.onRecoveryEvent = onRecoveryEvent
@@ -25,11 +32,18 @@ final class SystemEventMonitor: @unchecked Sendable {
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            let previous = self.lastPathStatus
-            self.lastPathStatus = path.status
-            if path.status == .satisfied && previous != nil {
-                self.onRecoveryEvent("network-change")
+            let primaryInterface = path.availableInterfaces.first?.name ?? "none"
+            let signature = PathSignature(
+                status: path.status,
+                interfaceName: primaryInterface,
+                isExpensive: path.isExpensive
+            )
+            let previous = self.lastSignature
+            self.lastSignature = signature
+            guard let previous, previous != signature, path.status == .satisfied else {
+                return
             }
+            self.onRecoveryEvent("network-change")
         }
         pathMonitor.start(queue: monitorQueue)
     }

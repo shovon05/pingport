@@ -7,6 +7,7 @@ public enum ProtocolMessageType: String, Equatable, Sendable {
     case notificationRemoved
     case notificationReply
     case notificationDismiss
+    case deviceInfo
 }
 
 public struct ProtocolMessage: Equatable, Sendable {
@@ -23,6 +24,7 @@ public struct ProtocolMessage: Equatable, Sendable {
     public let hasReplyAction: Bool?
     public let replyText: String?
     public let attemptId: String?
+    public let deviceName: String?
 
     public init(
         type: ProtocolMessageType,
@@ -44,6 +46,30 @@ public struct ProtocolMessage: Equatable, Sendable {
         self.hasReplyAction = nil
         self.replyText = nil
         self.attemptId = nil
+        self.deviceName = nil
+    }
+
+    public static func deviceInfo(
+        messageCounter: Int64,
+        deviceName: String
+    ) throws -> ProtocolMessage {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard messageCounter >= 1, !trimmed.isEmpty else {
+            throw ProtocolError.invalidJsonPayload
+        }
+        let safeName = String(trimmed.replacingOccurrences(of: "\0", with: "").prefix(64))
+        return ProtocolMessage(
+            rawType: .deviceInfo,
+            messageCounter: messageCounter,
+            notificationId: nil,
+            appName: nil,
+            title: nil,
+            text: nil,
+            hasReplyAction: nil,
+            replyText: nil,
+            attemptId: nil,
+            deviceName: safeName
+        )
     }
 
     public static func notificationPosted(
@@ -135,13 +161,14 @@ public struct ProtocolMessage: Equatable, Sendable {
     private init(
         rawType: ProtocolMessageType,
         messageCounter: Int64,
-        notificationId: String,
+        notificationId: String?,
         appName: String?,
         title: String?,
         text: String?,
         hasReplyAction: Bool?,
         replyText: String?,
-        attemptId: String?
+        attemptId: String?,
+        deviceName: String? = nil
     ) {
         self.type = rawType
         self.isDndOn = false
@@ -154,6 +181,7 @@ public struct ProtocolMessage: Equatable, Sendable {
         self.hasReplyAction = hasReplyAction
         self.replyText = replyText
         self.attemptId = attemptId
+        self.deviceName = deviceName
     }
 
     /// Canonical compact JSON encoding. For state/ack, matches docs/protocol.md exactly.
@@ -188,6 +216,13 @@ public struct ProtocolMessage: Equatable, Sendable {
                 "notificationId": notificationId ?? "",
                 "replyText": replyText ?? "",
                 "attemptId": attemptId ?? ""
+            ]
+            return (try? JSONSerialization.data(withJSONObject: dict, options: [])) ?? Data()
+        case .deviceInfo:
+            let dict: [String: Any] = [
+                "type": type.rawValue,
+                "messageCounter": messageCounter,
+                "deviceName": deviceName ?? ""
             ]
             return (try? JSONSerialization.data(withJSONObject: dict, options: [])) ?? Data()
         }
@@ -271,6 +306,17 @@ public struct ProtocolMessage: Equatable, Sendable {
             return try .notificationDismiss(
                 messageCounter: messageCounter,
                 notificationId: notificationId
+            )
+
+        case .deviceInfo:
+            guard dictionary.count == 3,
+                  let messageCounter = strictInt64(dictionary["messageCounter"]),
+                  let deviceName = dictionary["deviceName"] as? String else {
+                throw ProtocolError.invalidJsonPayload
+            }
+            return try .deviceInfo(
+                messageCounter: messageCounter,
+                deviceName: deviceName
             )
         }
     }

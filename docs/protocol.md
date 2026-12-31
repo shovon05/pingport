@@ -82,6 +82,8 @@ Notification mirroring messages (same encryption, AAD, and replay counter):
   `{"type":"notificationReply","messageCounter":N,"notificationId":"...","replyText":"...","attemptId":"..."}`
 - Mac → Phone `notificationDismiss`:
   `{"type":"notificationDismiss","messageCounter":N,"notificationId":"..."}`
+- Either direction `deviceInfo` (optional display name exchange):
+  `{"type":"deviceInfo","messageCounter":N,"deviceName":"POCO F6"}`
 
 Long notification strings are truncated on Android so the encrypted wire frame
 stays strictly within 4096 bytes. Duplicate `attemptId` values are ignored on

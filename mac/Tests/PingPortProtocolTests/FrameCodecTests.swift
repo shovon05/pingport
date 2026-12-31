@@ -179,5 +179,12 @@ final class FrameCodecTests: XCTestCase {
             try FrameCodec.decode(frameData: dismissFrame, expectedSender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey, lastAcceptedCounter: 2),
             dismiss
         )
+
+        let info = try ProtocolMessage.deviceInfo(messageCounter: 5, deviceName: "POCO F6")
+        let infoFrame = try FrameCodec.encode(message: info, sender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: infoFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 3),
+            info
+        )
     }
 }

@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BINARY_PATH="${1:?Usage: build-app-bundle.sh <path-to-pingport-binary> [output-app-path] [icon-icns-path]}"
-OUTPUT_APP="${2:-${HOME}/Applications/PingPort.app}"
+OUTPUT_APP="${2:-/Applications/PingPort.app}"
 ICON_PATH="${3:-${SCRIPT_DIR}/../Resources/PingPort.icns}"
 
 mkdir -p "${OUTPUT_APP}/Contents/MacOS" "${OUTPUT_APP}/Contents/Resources"
@@ -33,13 +33,15 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSUserNotificationAlertStyle</key>
     <string>banner</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright 2026 shovon05. Apache-2.0 License.</string>
 </dict>
 </plist>
 EOF

@@ -64,6 +64,12 @@ public class NotificationSupportTest {
         assertEquals(
                 dismiss,
                 FrameCodec.decode(dismissFrame, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), 2L));
+
+        ProtocolMessage info = ProtocolMessage.deviceInfo(5L, "POCO F6");
+        byte[] infoFrame = FrameCodec.encode(info, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
+        assertEquals(
+                info,
+                FrameCodec.decode(infoFrame, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey(), 3L));
     }
 
     @Test

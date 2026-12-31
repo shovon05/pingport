@@ -19,7 +19,7 @@ jobs:
         working-directory: mac
         run: swift test
 
-      - name: Build and ad-hoc sign arm64 binary
+      - name: Build arm64 binary, PingPort.app bundle, and DMG
         working-directory: mac
         run: |
           swift build -c release --arch arm64
@@ -27,15 +27,21 @@ jobs:
           cp .build/arm64-apple-macosx/release/pingport ../dist/pingport-darwin-arm64
           codesign --force --sign - ../dist/pingport-darwin-arm64
           cp Resources/PingPort.icns ../dist/PingPort.icns
+          chmod +x scripts/build-app-bundle.sh scripts/build-dmg.sh
+          ./scripts/build-app-bundle.sh .build/arm64-apple-macosx/release/pingport ../dist/PingPort.app Resources/PingPort.icns
+          ./scripts/build-dmg.sh ../dist/PingPort.app ../dist/PingPort-macOS-arm64.dmg
           cd ../dist
           shasum -a 256 pingport-darwin-arm64 > pingport-darwin-arm64.sha256
           shasum -a 256 PingPort.icns > PingPort.icns.sha256
+          shasum -a 256 PingPort-macOS-arm64.dmg > PingPort-macOS-arm64.dmg.sha256
 
       - name: Upload Mac release asset
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
           name: mac-release
           path: |
+            dist/PingPort-macOS-arm64.dmg
+            dist/PingPort-macOS-arm64.dmg.sha256
             dist/pingport-darwin-arm64
             dist/pingport-darwin-arm64.sha256
             dist/PingPort.icns
@@ -124,6 +130,8 @@ jobs:
             --repo "${REPO}" \
             --title "PingPort ${TAG}" \
             --generate-notes \
+            release-assets/PingPort-macOS-arm64.dmg \
+            release-assets/PingPort-macOS-arm64.dmg.sha256 \
             release-assets/pingport-darwin-arm64 \
             release-assets/pingport-darwin-arm64.sha256 \
             release-assets/PingPort.icns \

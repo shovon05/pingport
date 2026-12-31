@@ -3,13 +3,35 @@ import PingPortProtocol
 
 /// Runs "PingPort On" / "PingPort Off" serially and suppresses matching echo reports.
 final class ShortcutRunner: @unchecked Sendable {
+    static let onShortcutName = "PingPort On"
+    static let offShortcutName = "PingPort Off"
+
     private let executionQueue = DispatchQueue(label: "com.shovon05.pingport.shortcuts")
     let echoFilter = EchoFilter()
+
+    static func shortcutStatus() -> (hasOn: Bool, hasOff: Bool) {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+        process.arguments = ["list"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return (false, false) }
+            let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let names = Set(output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) })
+            return (names.contains(onShortcutName), names.contains(offShortcutName))
+        } catch {
+            return (false, false)
+        }
+    }
 
     func applyDnd(isDndOn: Bool, completion: (@Sendable (Bool) -> Void)? = nil) {
         executionQueue.async { [weak self] in
             guard let self else { return }
-            let shortcutName = isDndOn ? "PingPort On" : "PingPort Off"
+            let shortcutName = isDndOn ? Self.onShortcutName : Self.offShortcutName
             self.echoFilter.beginApplying(targetIsDndOn: isDndOn)
             defer { self.echoFilter.endApplying() }
 

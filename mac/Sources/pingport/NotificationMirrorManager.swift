@@ -15,7 +15,7 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
 
     private let onReply: @Sendable (_ notificationId: String, _ replyText: String) -> Void
     private let onDismiss: @Sendable (_ notificationId: String) -> Void
-    private let isBundled: Bool
+    let isBundled: Bool
 
     init(
         onReply: @escaping @Sendable (_ notificationId: String, _ replyText: String) -> Void,
@@ -55,16 +55,40 @@ final class NotificationMirrorManager: NSObject, UNUserNotificationCenterDelegat
             options: [.customDismissAction]
         )
         center.setNotificationCategories([replyCategory, defaultCategory])
+        requestAuthorizationIfNeeded()
+    }
 
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .notDetermined else { return }
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-                if let error {
-                    AgentPaths.appendLog("notification authorization failed: \(error.localizedDescription)")
-                } else {
-                    AgentPaths.appendLog("notification authorization granted=\(granted)")
+    func requestAuthorizationIfNeeded(completion: (@Sendable (Bool) -> Void)? = nil) {
+        guard isBundled else {
+            completion?(false)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                completion?(true)
+            case .notDetermined:
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                    if let error {
+                        AgentPaths.appendLog("notification authorization failed: \(error.localizedDescription)")
+                    } else {
+                        AgentPaths.appendLog("notification authorization granted=\(granted)")
+                    }
+                    completion?(granted)
                 }
+            default:
+                completion?(false)
             }
+        }
+    }
+
+    func checkAuthorizationStatus(completion: @escaping @Sendable (UNAuthorizationStatus) -> Void) {
+        guard isBundled else {
+            completion(.denied)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            completion(settings.authorizationStatus)
         }
     }
 

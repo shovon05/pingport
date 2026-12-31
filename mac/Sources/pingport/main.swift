@@ -2,21 +2,37 @@ import Foundation
 import PingPortProtocol
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-let command = arguments.first ?? "status"
+let isRunningInsideAppBundle = (Bundle.main.bundleIdentifier != nil)
+let defaultCommand = isRunningInsideAppBundle ? "open" : "status"
+let command = arguments.first ?? defaultCommand
 
 func requireRunningAgentResponse(_ controlCommand: String) -> String {
     guard let response = UnixControlSocketClient.send(command: controlCommand) else {
-        fputs("pingport agent is not running. Start it with: pingport install\n", stderr)
+        fputs("pingport agent is not running. Open PingPort.app or run: pingport install\n", stderr)
         exit(1)
     }
     return response
 }
 
 switch command {
+case "open":
+    // If the background agent is already running, simply surface its window (single-instance).
+    if UnixControlSocketClient.send(command: "open") != nil {
+        exit(0)
+    }
+    do {
+        let agent = SyncAgent()
+        try agent.runForever(openWindowOnStart: true)
+    } catch {
+        AgentPaths.appendLog("fatal: \(error.localizedDescription)")
+        fputs("fatal: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
+
 case "run":
     do {
         let agent = SyncAgent()
-        try agent.runForever()
+        try agent.runForever(openWindowOnStart: false)
     } catch {
         AgentPaths.appendLog("fatal: \(error.localizedDescription)")
         fputs("fatal: \(error.localizedDescription)\n", stderr)
@@ -60,6 +76,7 @@ case "status":
     } else {
         let store = AgentStateStore().snapshot()
         print("Agent: not running")
+        print("Device name: \(store.effectiveDeviceName)")
         print("Paired: \(KeychainSecretStore.loadSecret() != nil ? "yes" : "no")")
         print("Paused: \(store.isPaused ? "yes" : "no")")
         print("Last known DND: \(store.isDndOn ? "on" : "off") (v\(store.stateVersion))")
@@ -96,6 +113,7 @@ case "logs":
 default:
     print("""
     Usage: pingport <command>
+      open            Open the PingPort setup & pairing window
       install         Install and start the LaunchAgent
       uninstall       Stop and remove the LaunchAgent
       pair            Show a QR code and open a 2-minute pairing window
@@ -104,7 +122,7 @@ default:
       report on|off   Report a local Focus change from Shortcuts automation
       pause           Pause syncing
       resume          Resume syncing and exchange state
-      menubar on|off  Toggle optional menu bar status item (default: off)
+      menubar on|off  Toggle menu bar status item (default: on)
       logs            Print agent logs
     """)
 }

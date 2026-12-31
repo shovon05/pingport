@@ -13,6 +13,13 @@ struct PersistedAgentState: Codable, Sendable {
     var peerPort: UInt16
     var lastSyncIso: String?
     var lastSyncResult: String?
+    var deviceName: String?
+    var peerName: String?
+
+    static func defaultMacName() -> String {
+        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "My Mac" : name
+    }
 
     static func initial() -> PersistedAgentState {
         PersistedAgentState(
@@ -21,13 +28,20 @@ struct PersistedAgentState: Codable, Sendable {
             outgoingCounter: 0,
             lastAcceptedCounter: 0,
             isPaused: false,
-            isMenuBarEnabled: false,
+            isMenuBarEnabled: true,
             listenPort: ProtocolConstants.defaultMacPort,
             peerHost: nil,
             peerPort: ProtocolConstants.defaultPhonePort,
             lastSyncIso: nil,
-            lastSyncResult: nil
+            lastSyncResult: nil,
+            deviceName: defaultMacName(),
+            peerName: nil
         )
+    }
+
+    var effectiveDeviceName: String {
+        let trimmed = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? Self.defaultMacName() : trimmed
     }
 
     var syncState: SyncState {
@@ -41,7 +55,10 @@ final class AgentStateStore: @unchecked Sendable {
 
     init() {
         if let data = try? Data(contentsOf: AgentPaths.stateFileUrl),
-           let decoded = try? JSONDecoder().decode(PersistedAgentState.self, from: data) {
+           var decoded = try? JSONDecoder().decode(PersistedAgentState.self, from: data) {
+            if decoded.deviceName == nil || decoded.deviceName?.isEmpty == true {
+                decoded.deviceName = PersistedAgentState.defaultMacName()
+            }
             self.state = decoded
         } else {
             self.state = PersistedAgentState.initial()

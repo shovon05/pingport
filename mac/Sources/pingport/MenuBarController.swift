@@ -1,14 +1,16 @@
 import AppKit
 import Foundation
 
-/// Optional native macOS menu bar item running inside `pingport`. Disabled by default.
-/// Uses template SF Symbols so it adapts cleanly to Light and Dark appearances with zero GPU overhead.
+/// Native macOS status bar item running inside `PingPort.app` (visible by default, like
+/// Xiaomi Interconnectivity / Vorssaint). Uses template SF Symbols for Light/Dark mode.
 @MainActor
 final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
     private let statusProvider: () -> String
     private let detailProvider: () -> String
     private let isPausedProvider: () -> Bool
+    private let onOpenWindow: () -> Void
+    private let onShowPairingQr: () -> Void
     private let onTogglePause: () -> Void
     private let onOpenLogs: () -> Void
     private let onQuit: () -> Void
@@ -17,6 +19,8 @@ final class MenuBarController: NSObject {
         statusProvider: @escaping () -> String,
         detailProvider: @escaping () -> String,
         isPausedProvider: @escaping () -> Bool,
+        onOpenWindow: @escaping () -> Void,
+        onShowPairingQr: @escaping () -> Void,
         onTogglePause: @escaping () -> Void,
         onOpenLogs: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -24,6 +28,8 @@ final class MenuBarController: NSObject {
         self.statusProvider = statusProvider
         self.detailProvider = detailProvider
         self.isPausedProvider = isPausedProvider
+        self.onOpenWindow = onOpenWindow
+        self.onShowPairingQr = onShowPairingQr
         self.onTogglePause = onTogglePause
         self.onOpenLogs = onOpenLogs
         self.onQuit = onQuit
@@ -60,9 +66,9 @@ final class MenuBarController: NSObject {
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
-        let statusItemLine = NSMenuItem(title: statusProvider(), action: nil, keyEquivalent: "")
-        statusItemLine.isEnabled = false
-        menu.addItem(statusItemLine)
+        let statusLine = NSMenuItem(title: statusProvider(), action: nil, keyEquivalent: "")
+        statusLine.isEnabled = false
+        menu.addItem(statusLine)
 
         let detailLine = detailProvider()
         if !detailLine.isEmpty {
@@ -72,6 +78,14 @@ final class MenuBarController: NSObject {
         }
 
         menu.addItem(NSMenuItem.separator())
+
+        let openItem = NSMenuItem(title: "Open PingPort…", action: #selector(handleOpenWindow), keyEquivalent: ",")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let qrItem = NSMenuItem(title: "Show Pairing QR…", action: #selector(handleShowPairingQr), keyEquivalent: "")
+        qrItem.target = self
+        menu.addItem(qrItem)
 
         let toggleTitle = isPausedProvider() ? "Resume Sync" : "Pause Sync"
         let togglePause = NSMenuItem(title: toggleTitle, action: #selector(handleTogglePause), keyEquivalent: "p")
@@ -88,6 +102,14 @@ final class MenuBarController: NSObject {
         quitItem.target = self
         menu.addItem(quitItem)
         return menu
+    }
+
+    @objc private func handleOpenWindow() {
+        onOpenWindow()
+    }
+
+    @objc private func handleShowPairingQr() {
+        onShowPairingQr()
     }
 
     @objc private func handleTogglePause() {

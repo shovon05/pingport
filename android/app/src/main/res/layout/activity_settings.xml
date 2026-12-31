@@ -13,7 +13,7 @@
         android:paddingStart="18dp"
         android:paddingTop="28dp"
         android:paddingEnd="18dp"
-        android:paddingBottom="32dp">
+        android:paddingBottom="36dp">
 
         <!-- Header -->
         <LinearLayout
@@ -26,8 +26,8 @@
             android:paddingBottom="18dp">
 
             <ImageView
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="@string/app_name"
                 android:src="@mipmap/ic_launcher" />
 
@@ -43,10 +43,11 @@
                     android:layout_height="wrap_content"
                     android:text="@string/heading_title"
                     android:textColor="@color/pp_text_primary"
-                    android:textSize="22sp"
+                    android:textSize="23sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/headerSubtitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
@@ -56,7 +57,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Status Card -->
+        <!-- Hero Status Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -103,14 +104,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:lineSpacingMultiplier="1.25"
+                android:lineSpacingMultiplier="1.3"
                 android:textColor="@color/pp_text_secondary"
                 android:textSize="13sp" />
 
             <Button
                 android:id="@+id/pauseToggleButton"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="48dp"
                 android:layout_marginTop="14dp"
                 android:background="@drawable/bg_button_primary"
                 android:stateListAnimator="@null"
@@ -118,6 +119,155 @@
                 android:textColor="#FFFFFF"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Device Identity Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/section_device"
+                android:textColor="@color/pp_text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/deviceNameInput"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_input"
+                    android:hint="@string/hint_device_name"
+                    android:inputType="textCapWords"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="@color/pp_text_primary"
+                    android:textColorHint="@color/pp_text_secondary"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/saveDeviceNameButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_button_tonal"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:stateListAnimator="@null"
+                    android:text="@string/button_save"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pp_accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Pairing Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/section_pairing"
+                android:textColor="@color/pp_text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/scanQrButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_primary"
+                android:stateListAnimator="@null"
+                android:text="@string/button_scan_qr"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/pairingCodeInput"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_input"
+                android:hint="@string/hint_pairing_code"
+                android:inputType="textNoSuggestions"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="@color/pp_text_primary"
+                android:textColorHint="@color/pp_text_secondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/pasteClipboardButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_tonal"
+                    android:stateListAnimator="@null"
+                    android:text="@string/button_paste_clipboard"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pp_text_primary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/pastePairButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_tonal"
+                    android:stateListAnimator="@null"
+                    android:text="@string/button_paste_pair"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pp_accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/unpairButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_button_tonal"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:stateListAnimator="@null"
+                    android:text="@string/button_unpair"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pp_danger"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Sent Notifications Log Card (In-memory, privacy-first) -->
@@ -180,85 +330,7 @@
                 android:orientation="vertical" />
         </LinearLayout>
 
-        <!-- Pairing Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="18dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/section_pairing"
-                android:textColor="@color/pp_text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/scanQrButton"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_button_tonal"
-                android:stateListAnimator="@null"
-                android:text="@string/button_scan_qr"
-                android:textAllCaps="false"
-                android:textColor="@color/pp_text_primary"
-                android:textSize="14sp" />
-
-            <EditText
-                android:id="@+id/pairingCodeInput"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_input"
-                android:hint="@string/hint_pairing_code"
-                android:inputType="textNoSuggestions"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:singleLine="true"
-                android:textColor="@color/pp_text_primary"
-                android:textColorHint="@color/pp_text_secondary"
-                android:textSize="13sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/pastePairButton"
-                    android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_button_tonal"
-                    android:stateListAnimator="@null"
-                    android:text="@string/button_paste_pair"
-                    android:textAllCaps="false"
-                    android:textColor="@color/pp_text_primary"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/unpairButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="42dp"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_button_tonal"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:stateListAnimator="@null"
-                    android:text="@string/button_unpair"
-                    android:textAllCaps="false"
-                    android:textColor="@color/pp_danger"
-                    android:textSize="13sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Permissions & App Drawer Card -->
+        <!-- Permissions & Display Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

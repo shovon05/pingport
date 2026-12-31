@@ -117,7 +117,12 @@ enum TcpSyncClient {
                     descriptor: descriptor,
                     receiveTimeoutSeconds: ProtocolConstants.readTimeoutSeconds
                 )
-                if connect(descriptor, current.pointee.ai_addr, current.pointee.ai_addrlen) == 0 {
+                if TcpSocketIO.connectWithTimeout(
+                    descriptor: descriptor,
+                    address: current.pointee.ai_addr,
+                    addressLength: current.pointee.ai_addrlen,
+                    seconds: ProtocolConstants.readTimeoutSeconds
+                ) {
                     defer { close(descriptor) }
                     guard TcpSocketIO.writeAll(descriptor: descriptor, data: outgoingFrame) else {
                         return nil
@@ -142,6 +147,28 @@ enum TcpSocketIO {
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         var noDelay: Int32 = 1
         setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    /// SO_SNDTIMEO does not bound connect() on macOS, so connect non-blocking and poll.
+    static func connectWithTimeout(
+        descriptor: Int32,
+        address: UnsafePointer<sockaddr>,
+        addressLength: socklen_t,
+        seconds: Int
+    ) -> Bool {
+        let flags = fcntl(descriptor, F_GETFL, 0)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+
+        if connect(descriptor, address, addressLength) != 0 {
+            guard errno == EINPROGRESS else { return false }
+            var pollDescriptor = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+            guard poll(&pollDescriptor, 1, Int32(seconds * 1000)) == 1 else { return false }
+            var socketError: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0,
+                  socketError == 0 else { return false }
+        }
+        return fcntl(descriptor, F_SETFL, flags) == 0
     }
 
     static func readOneFrame(descriptor: Int32) -> Data? {

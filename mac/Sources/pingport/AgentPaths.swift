@@ -23,6 +23,11 @@ enum AgentPaths {
         dataDirectory.appendingPathComponent("state.json")
     }
 
+    /// Last `pingport report` made while the agent was not running; consumed at agent start.
+    static var pendingReportUrl: URL {
+        dataDirectory.appendingPathComponent("pending-report")
+    }
+
     static var logFileUrl: URL {
         dataDirectory.appendingPathComponent("agent.log")
     }

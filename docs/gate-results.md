@@ -1,7 +1,8 @@
 # Phase 1 Feasibility Gate Results
 
 Date created: 2026-12-31
-Hardware target: MacBook M4, POCO F6 (HyperOS global ROM, rooted)
+Hardware target: MacBook M4, any Android 8.0+ phone (no root required)
+Phones tested so far: OnePlus CPH2719 (Android 16), partial, 2026-12-31
 
 Status values: `PASS` (verified with real output), `FAIL`, `PENDING OWNER TEST`.
 
@@ -41,10 +42,12 @@ Source code lives in `gate-android/`.
 
 | Check | Status | Evidence / Notes |
 |---|---|---|
-| `NotificationListenerService` with all notification types disabled via `disabled_filter_types` still receives `onInterruptionFilterChanged` | PENDING OWNER TEST | Requires installing `gate-android` on POCO F6 |
-| Turn DND on from HyperOS tile; app turns it off with `setInterruptionFilter(INTERRUPTION_FILTER_ALL)`. Repeat for scheduled and timed DND | PENDING OWNER TEST | Test button provided in `GateMainActivity` |
-| Confirm HyperOS tile really is Android DND: `adb shell settings get global zen_mode` changes with it | PENDING OWNER TEST | Run before/after tapping HyperOS tile |
-| Fallback only if above fails: `su -c "cmd notification set_dnd off"` | PENDING OWNER TEST | Not used unless `setInterruptionFilter` fails |
+| `NotificationListenerService` with all notification types disabled via `disabled_filter_types` still receives `onInterruptionFilterChanged` | PASS (OnePlus CPH2719, Android 16) | Callbacks logged for changes made via `adb` and by the app itself |
+| App turns DND on, and turns off DND that `adb shell cmd notification set_dnd` turned on | PASS (OnePlus CPH2719, Android 16) | `zen_mode` went 0 → 1 → 0 each time |
+| Turn DND on from the phone's own DND tile; app turns it off with `setInterruptionFilter(INTERRUPTION_FILTER_ALL)` | PASS (OnePlus CPH2719, Android 16) | Confirmed by owner using the `GateMainActivity` button |
+| Same for scheduled and timed DND | PENDING OWNER TEST | Test button provided in `GateMainActivity` |
+| Confirm the phone's DND tile really is Android DND: `adb shell settings get global zen_mode` changes with it | PENDING OWNER TEST | Run before/after tapping the DND tile |
+| Fallback only if above fails (rooted phones only): `su -c "cmd notification set_dnd off"` | PENDING OWNER TEST | Not used unless `setInterruptionFilter` fails |
 | Listener still reports after removing app from Recents, after reboot, and after 30 min screen off | PENDING OWNER TEST | Check `adb logcat -s PingPortGate` |
 
 ### Owner steps (Phone)
@@ -55,7 +58,7 @@ Source code lives in `gate-android/`.
    ```sh
    adb logcat -c
    adb shell settings get global zen_mode
-   # Turn DND on from HyperOS tile
+   # Turn DND on from the phone's DND tile
    adb shell settings get global zen_mode
    adb logcat -d -s PingPortGate
    ```

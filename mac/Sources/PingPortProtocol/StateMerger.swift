@@ -44,6 +44,18 @@ public enum StateMerger {
     public static func nextUserState(isDndOn: Bool, highestSeenVersion: Int64) -> SyncState {
         SyncState(isDndOn: isDndOn, stateVersion: max(0, highestSeenVersion) + 1)
     }
+
+    /// New state for an observed local DND value, or nil when it matches what is already stored
+    /// (late echoes and duplicate reports must not bump the version).
+    public static func localChange(current: SyncState, observedIsDndOn: Bool) -> SyncState? {
+        guard observedIsDndOn != current.isDndOn else { return nil }
+        return nextUserState(isDndOn: observedIsDndOn, highestSeenVersion: current.stateVersion)
+    }
+
+    /// State carried by an ack. A paused receiver echoes the sender's state so it never drives the peer.
+    public static func ackState(isPaused: Bool, current: SyncState, incoming: SyncState) -> SyncState {
+        isPaused ? incoming : current
+    }
 }
 
 /// Suppresses echoed Shortcuts automation reports while a Shortcut is running or during

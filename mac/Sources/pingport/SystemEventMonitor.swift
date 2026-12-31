@@ -1,21 +1,15 @@
 import AppKit
 import Foundation
 import Network
+import PingPortProtocol
 
-/// Event-driven monitor for Mac wake and genuine network interface transitions (no polling, no timers).
-/// Deduplicates identical NWPathMonitor callbacks so idle Macs never spam recovery sends.
+/// Event-driven monitor for Mac wake and network path changes (no polling, no timers).
 final class SystemEventMonitor: @unchecked Sendable {
-    private struct PathSignature: Equatable {
-        let status: NWPath.Status
-        let interfaceName: String
-        let isExpensive: Bool
-    }
-
     private let pathMonitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.shovon05.pingport.events")
     private var wakeObserver: NSObjectProtocol?
     private let onRecoveryEvent: @Sendable (String) -> Void
-    private var lastSignature: PathSignature?
+    private var changeFilter = NetworkChangeFilter()
 
     init(onRecoveryEvent: @escaping @Sendable (String) -> Void) {
         self.onRecoveryEvent = onRecoveryEvent
@@ -32,20 +26,24 @@ final class SystemEventMonitor: @unchecked Sendable {
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
-            let primaryInterface = path.availableInterfaces.first?.name ?? "none"
-            let signature = PathSignature(
-                status: path.status,
-                interfaceName: primaryInterface,
-                isExpensive: path.isExpensive
-            )
-            let previous = self.lastSignature
-            self.lastSignature = signature
-            guard let previous, previous != signature, path.status == .satisfied else {
-                return
+            if let reason = self.changeFilter.syncReason(signature: Self.signature(of: path)) {
+                self.onRecoveryEvent(reason)
             }
-            self.onRecoveryEvent("network-change")
         }
         pathMonitor.start(queue: monitorQueue)
+    }
+
+    /// Interfaces plus gateways. IPv6 gateways come and go on a stable network, so they only
+    /// count when there is no IPv4 gateway.
+    private static func signature(of path: NWPath) -> String? {
+        guard path.status == .satisfied else { return nil }
+        let interfaces = Set(path.availableInterfaces.map(\.name)).sorted()
+        let ipv4Gateways = path.gateways.filter {
+            if case .hostPort(host: .ipv4, port: _) = $0 { return true }
+            return false
+        }
+        let gateways = (ipv4Gateways.isEmpty ? path.gateways : ipv4Gateways).map { "\($0)" }
+        return (interfaces + ["|"] + Set(gateways).sorted()).joined(separator: ",")
     }
 
     func stop() {

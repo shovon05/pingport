@@ -8,6 +8,24 @@ import org.junit.Test;
 
 public class StateMergerTest {
     @Test
+    public void localChangeOnlyBumpsVersionWhenValueDiffers() {
+        StateMerger.SyncState stored = new StateMerger.SyncState(true, 5);
+        assertEquals(null, StateMerger.localChange(stored, true));
+        assertEquals(new StateMerger.SyncState(false, 6), StateMerger.localChange(stored, false));
+    }
+
+    @Test
+    public void pausedAckNeverChangesPeer() {
+        StateMerger.SyncState pausedLocal = new StateMerger.SyncState(true, 9);
+        StateMerger.SyncState peer = new StateMerger.SyncState(false, 5);
+        StateMerger.SyncState reply = StateMerger.ackState(true, pausedLocal, peer);
+        StateMerger.MergeResult merged = StateMerger.merge(peer, reply);
+        assertEquals(peer, merged.getState());
+        assertFalse(merged.didChangeLocalState());
+        assertEquals(pausedLocal, StateMerger.ackState(false, pausedLocal, peer));
+    }
+
+    @Test
     public void higherVersionWins() {
         StateMerger.SyncState current = new StateMerger.SyncState(true, 5);
         StateMerger.SyncState incoming = new StateMerger.SyncState(false, 6);

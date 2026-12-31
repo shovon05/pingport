@@ -1,6 +1,10 @@
 import Foundation
 import PingPortProtocol
 
+// A peer that disconnects early must not kill the process. SO_NOSIGPIPE is not enough:
+// setsockopt fails if the peer has already closed.
+signal(SIGPIPE, SIG_IGN)
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 let isRunningInsideAppBundle = (Bundle.main.bundleIdentifier != nil)
 let defaultCommand = isRunningInsideAppBundle ? "open" : "status"
@@ -8,7 +12,7 @@ let command = arguments.first ?? defaultCommand
 
 func requireRunningAgentResponse(_ controlCommand: String) -> String {
     guard let response = UnixControlSocketClient.send(command: controlCommand) else {
-        fputs("pingport agent is not running. Open PingPort.app or run: pingport install\n", stderr)
+        fputs("pingport agent is not running or not responding. Open PingPort.app or run: pingport install\n", stderr)
         exit(1)
     }
     return response
@@ -88,7 +92,25 @@ case "report":
         fputs("Usage: pingport report on|off\n", stderr)
         exit(1)
     }
-    print(requireRunningAgentResponse("report \(arguments[1])"))
+    let reportCommand = "report \(arguments[1])"
+    if let response = UnixControlSocketClient.send(command: reportCommand) {
+        print(response)
+        break
+    }
+    do {
+        try AgentPaths.ensurePrivateDirectories()
+        try Data(arguments[1].utf8).write(to: AgentPaths.pendingReportUrl, options: [.atomic])
+    } catch {
+        fputs("pingport agent is not responding and the report could not be saved\n", stderr)
+        exit(1)
+    }
+    // The agent may have started between the failed send and the write.
+    if let response = UnixControlSocketClient.send(command: reportCommand) {
+        try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
+        print(response)
+    } else {
+        print("pingport agent is not responding; report saved and will sync when it starts")
+    }
 
 case "pause":
     print(requireRunningAgentResponse("pause"))

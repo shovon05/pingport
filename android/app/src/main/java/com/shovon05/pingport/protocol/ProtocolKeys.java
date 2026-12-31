@@ -35,7 +35,8 @@ public final class ProtocolKeys {
     public static final int DEFAULT_PHONE_PORT = 47821;
     public static final String NSD_SERVICE_TYPE = "_pingport._tcp";
     public static final int READ_TIMEOUT_MILLISECONDS = 3000;
-    public static final long RECONCILE_COOLDOWN_MILLISECONDS = 3000L;
+    /** One-shot retries after a failed send; a newer send replaces any that are left. */
+    public static final int[] SEND_RETRY_DELAYS_SECONDS = {2, 10, 30};
     public static final String PAIRING_SCHEME = "pingport1";
     public static final String LEGACY_PAIRING_SCHEME = "ams1";
 

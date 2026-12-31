@@ -5,12 +5,17 @@ struct PersistedAgentState: Codable, Sendable {
     var isDndOn: Bool
     var stateVersion: Int64
     var outgoingCounter: Int64
+    /// Highest accepted counter among incoming requests (everything except "ack").
     var lastAcceptedCounter: Int64
+    /// Highest accepted counter among incoming "ack" frames; nil in files written by older builds.
+    var lastAcceptedAckCounter: Int64?
     var isPaused: Bool
     var isMenuBarEnabled: Bool
     var listenPort: UInt16
     var peerHost: String?
     var peerPort: UInt16
+    /// DND value the Mac should have but whose shortcut failed; nil when nothing is outstanding.
+    var failedApplyIsDndOn: Bool?
     var lastSyncIso: String?
     var lastSyncResult: String?
     var deviceName: String?
@@ -29,6 +34,7 @@ struct PersistedAgentState: Codable, Sendable {
             stateVersion: 0,
             outgoingCounter: 0,
             lastAcceptedCounter: 0,
+            lastAcceptedAckCounter: 0,
             isPaused: false,
             isMenuBarEnabled: true,
             listenPort: ProtocolConstants.defaultMacPort,
@@ -43,6 +49,10 @@ struct PersistedAgentState: Codable, Sendable {
         )
     }
 
+    var effectiveLastAcceptedAckCounter: Int64 {
+        lastAcceptedAckCounter ?? lastAcceptedCounter
+    }
+
     var isNotificationsEnabled: Bool {
         notificationsEnabled ?? true
     }
@@ -54,6 +64,15 @@ struct PersistedAgentState: Codable, Sendable {
     var effectiveDeviceName: String {
         let trimmed = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? Self.defaultMacName() : trimmed
+    }
+
+    /// Bookkeeping for an authenticated request from the phone. Never rewinds outgoingCounter:
+    /// a frame may already be in flight, and the phone accepts any higher value.
+    mutating func acceptRequest(counter: Int64, remoteIp: String, isNewPairing: Bool) {
+        lastAcceptedAckCounter = isNewPairing ? 0 : effectiveLastAcceptedAckCounter
+        lastAcceptedCounter = counter
+        if !remoteIp.isEmpty { peerHost = remoteIp }
+        outgoingCounter += 1
     }
 
     var syncState: SyncState {

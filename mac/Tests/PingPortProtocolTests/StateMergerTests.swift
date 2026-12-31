@@ -2,6 +2,23 @@ import XCTest
 @testable import PingPortProtocol
 
 final class StateMergerTests: XCTestCase {
+    func testLocalChangeOnlyBumpsVersionWhenValueDiffers() {
+        let stored = SyncState(isDndOn: true, stateVersion: 5)
+        XCTAssertNil(StateMerger.localChange(current: stored, observedIsDndOn: true))
+        XCTAssertEqual(
+            StateMerger.localChange(current: stored, observedIsDndOn: false),
+            SyncState(isDndOn: false, stateVersion: 6)
+        )
+    }
+
+    func testPausedAckNeverChangesPeer() {
+        let pausedLocal = SyncState(isDndOn: true, stateVersion: 9)
+        let peer = SyncState(isDndOn: false, stateVersion: 5)
+        let reply = StateMerger.ackState(isPaused: true, current: pausedLocal, incoming: peer)
+        XCTAssertEqual(StateMerger.merge(current: peer, incoming: reply), MergeResult(state: peer, didChangeLocalState: false))
+        XCTAssertEqual(StateMerger.ackState(isPaused: false, current: pausedLocal, incoming: peer), pausedLocal)
+    }
+
     func testHigherVersionWins() {
         let current = SyncState(isDndOn: true, stateVersion: 5)
         let incoming = SyncState(isDndOn: false, stateVersion: 6)

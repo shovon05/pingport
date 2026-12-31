@@ -1,5 +1,6 @@
 package com.shovon05.pingport;
 
+import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import com.shovon05.pingport.storage.SyncPreferencesStore;
@@ -41,7 +42,9 @@ public class SyncPauseTileService extends TileService {
         }
         boolean isPaused = store.isPaused();
         tile.setState(isPaused ? Tile.STATE_INACTIVE : Tile.STATE_ACTIVE);
-        tile.setSubtitle(getString(isPaused ? R.string.tile_paused : R.string.tile_active));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.setSubtitle(getString(isPaused ? R.string.tile_paused : R.string.tile_active));
+        }
         tile.updateTile();
     }
 }

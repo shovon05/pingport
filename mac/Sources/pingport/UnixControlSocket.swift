@@ -105,6 +105,7 @@ final class UnixControlSocketServer: @unchecked Sendable {
 }
 
 enum UnixControlSocketClient {
+    /// Returns nil if the agent is not running or did not answer in time.
     static func send(command: String, socketPath: String = AgentPaths.controlSocketPath) -> String? {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return nil }
@@ -147,6 +148,8 @@ enum UnixControlSocketClient {
             if count <= 0 { break }
             responseData.append(contentsOf: buffer.prefix(count))
         }
+        // Every command has a non-empty reply, so an empty one means a timeout or a crash.
+        guard !responseData.isEmpty else { return nil }
         return String(data: responseData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

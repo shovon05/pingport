@@ -7,7 +7,7 @@
     <string name="heading_title">PingPort</string>
     <string name="heading_subtitle">Private notifications. Unified focus.</string>
     <string name="section_device">Device Identity</string>
-    <string name="hint_device_name">Phone name (e.g. POCO F6)</string>
+    <string name="hint_device_name">Phone name (e.g. My phone)</string>
     <string name="button_save">Save</string>
     <string name="section_permissions">Permissions &amp; Battery</string>
     <string name="section_pairing">Devices &amp; Pairing</string>
@@ -24,6 +24,8 @@
     <string name="button_paste_clipboard">Paste code</string>
     <string name="button_paste_pair">Pair</string>
     <string name="hint_pairing_code">pingport1:...</string>
+    <string name="pairing_waiting">Waiting for the Mac</string>
+    <string name="pairing_waiting_hint">If this does not change, show a new QR code on the Mac and scan it.</string>
     <string name="button_pause">Pause sync</string>
     <string name="button_resume">Resume sync</string>
     <string name="button_unpair">Unpair</string>
@@ -32,5 +34,5 @@
     <string name="switch_notifications_sync">Notification mirroring</string>
     <string name="switch_dnd_sync">Do Not Disturb sync</string>
     <string name="hint_search_apps">Search apps</string>
-    <string name="version_label">PingPort 1.2.1 (arm64-v8a · POCO F6)</string>
+    <string name="version_label">PingPort 1.2.1</string>
 </resources>

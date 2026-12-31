@@ -6,6 +6,9 @@ final class ShortcutRunner: @unchecked Sendable {
     static let onShortcutName = "PingPort On"
     static let offShortcutName = "PingPort Off"
 
+    /// A stuck shortcut would block every later one, so it is stopped and reported as failed.
+    private static let shortcutTimeoutSeconds: TimeInterval = 20
+
     private let executionQueue = DispatchQueue(label: "com.shovon05.pingport.shortcuts")
     let echoFilter = EchoFilter()
 
@@ -42,8 +45,11 @@ final class ShortcutRunner: @unchecked Sendable {
             process.standardError = FileHandle.nullDevice
 
             do {
-                try process.run()
-                process.waitUntilExit()
+                guard try process.runAndWait(timeoutSeconds: Self.shortcutTimeoutSeconds) else {
+                    AgentPaths.appendLog("shortcut timed out: \(shortcutName)")
+                    completion?(false)
+                    return
+                }
                 let succeeded = process.terminationStatus == 0
                 if !succeeded {
                     AgentPaths.appendLog("shortcut failed: \(shortcutName) exit=\(process.terminationStatus)")

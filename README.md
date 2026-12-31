@@ -13,7 +13,7 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 - **Inline reply & dismiss sync:** reply directly from macOS notification banners using Android `RemoteInput` (with bounded `attemptId` deduplication for both replies and actions), and dismiss notifications in sync.
 - **One-time login code (OTP) copy:** detects keyword-gated 4–8 digit login codes on-device (never auto-pasted) and offers a **Copy code** button that marks the pasteboard item as concealed (`org.nspasteboard.ConcealedType`).
 - **Per-app notification filter (no double notifications):** mute specific Android apps (such as Telegram or WhatsApp if already installed on your Mac) from **Home → Forwarded apps**, **Settings → Notifications → Forwarded apps**, or **Settings → Features → Choose forwarded apps**.
-- **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on), a 5 s Mac echo settle window, and a 3 s Android cooldown.
+- **Bidirectional Do Not Disturb synchronization:** flipping DND/Focus on either device updates the other using logical `stateVersion` ordering (tie = DND on) and a 5 s Mac echo settle window.
 - **Per-device feature toggles:** switch **Notification mirroring** and **Do Not Disturb sync** independently on Mac and Android.
 - **Zero-Terminal Focus reporting on Mac:** Shortcuts automations simply open `pingport://dnd?state=on` and `pingport://dnd?state=off` (optional CLI `pingport report on|off` remains available).
 - **Native UIs:** tabbed SwiftUI Mac app (**Status**, **DND Setup**, **Pairing**) with always-visible menu bar icon, and Day/Night multi-page native Android Views app with HyperOS/POCO battery health guidance and an in-memory **Sent to Mac** log (titles only, zero disk/logcat persistence).
@@ -23,7 +23,7 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 ## Requirements
 
 - **macOS:** Apple Silicon (`arm64`, e.g. M1–M4), macOS 26+.
-- **Android:** `arm64-v8a`, Android 14+ (`minSdk 34`, `targetSdk 34`, tested target: POCO F6 HyperOS).
+- **Android:** any phone with Android 8.0+ (`minSdk 26`, `targetSdk 34`).
 - Both devices on the same Wi-Fi network.
 
 ## Installation Guide
@@ -54,7 +54,7 @@ A private, end-to-end encrypted Android-to-macOS notification relay with bidirec
 curl -fsSL https://raw.githubusercontent.com/shovon05/pingport/main/install.sh | bash
 ```
 
-### Android (POCO F6 / `arm64-v8a`)
+### Android
 
 1. Download and install `pingport-android-arm64-v8a.apk` from the [latest release](https://github.com/shovon05/pingport/releases/latest).
 2. Open **PingPort** and grant **Notification access** (on Android 14+/HyperOS this also enables Modes/DND access automatically).
@@ -111,7 +111,7 @@ macOS protects two user-owned items from shell scripts, so remove them manually 
 # macOS (arm64)
 cd mac && swift test && swift build -c release --arch arm64
 
-# Android (arm64-v8a)
+# Android
 cd android && gradle testDebugUnitTest assembleDebug
 
 # Phase 1 gate app

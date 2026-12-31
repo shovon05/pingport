@@ -6,7 +6,11 @@ import PingPortProtocol
 /// `pingport://dnd?state=on|off` URL scheme, Shortcuts runner, Keychain, native menu bar item,
 /// tabbed Setup/Settings SwiftUI window, and rich notification mirroring.
 final class SyncAgent: NSObject, @unchecked Sendable {
-    private let stateStore = AgentStateStore()
+    private let stateStore: AgentStateStore = {
+        // Must run before the store reads the file, or migrated state would be overwritten.
+        LegacyMigration.migrateStateIfNeeded()
+        return AgentStateStore()
+    }()
     private let shortcutRunner = ShortcutRunner()
     private let bonjourAdvertiser = BonjourAdvertiser()
     private var notificationMirrorManager: NotificationMirrorManager?
@@ -16,6 +20,10 @@ final class SyncAgent: NSObject, @unchecked Sendable {
     private var menuBarController: MenuBarController?
     private var setupWindowController: SetupWindowController?
     private let sendQueue = DispatchQueue(label: "com.shovon05.pingport.sender")
+    private let sendPendingLock = NSLock()
+    private var isSendPending = false
+    /// Only touched on sendQueue.
+    private var pendingRetry: DispatchWorkItem?
     private let pairingLock = NSLock()
     private var pendingPairingSecret: Data?
     private var pendingPairingExpiresAt: Date?
@@ -26,7 +34,6 @@ final class SyncAgent: NSObject, @unchecked Sendable {
     @MainActor
     func runForever(openWindowOnStart: Bool = false) throws {
         try AgentPaths.ensurePrivateDirectories()
-        LegacyMigration.migrateStateIfNeeded()
         LegacyMigration.migrateKeychainSecretIfNeeded()
         let initialState = stateStore.snapshot()
 
@@ -69,6 +76,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         let monitor = SystemEventMonitor { [weak self] reason in
             AgentPaths.appendLog("recovery event: \(reason)")
             self?.notificationMirrorManager?.reconcileDismissedNotifications()
+            self?.retryFailedApply()
             self?.sendCurrentStateToPeer(reason: reason)
         }
         monitor.start()
@@ -165,6 +173,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
 
         refreshNotificationAuthorizationFlag()
         AgentPaths.appendLog("agent started on port \(initialState.listenPort) bundled=\(mirrorManager.isBundled)")
+        consumePendingReport()
+        retryFailedApply()
         sendCurrentStateToPeer(reason: "agent-start")
 
         let isPaired = KeychainSecretStore.loadSecret() != nil
@@ -174,6 +184,15 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         }
 
         app.run()
+    }
+
+    private func consumePendingReport() {
+        guard let data = try? Data(contentsOf: AgentPaths.pendingReportUrl) else { return }
+        try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
+        let value = String(decoding: data, as: UTF8.self)
+        guard value == "on" || value == "off" else { return }
+        AgentPaths.appendLog("applying report saved while agent was stopped: \(value)")
+        _ = handleControlCommand("report \(value)")
     }
 
     @objc private func handleGetUrlEvent(_ event: NSAppleEventDescriptor, withReplyEvent replyEvent: NSAppleEventDescriptor) {
@@ -295,6 +314,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 return "error: expected report on|off"
             }
             let reportedIsDndOn = parts[1] == "on"
+            // A live report is newer than one saved while the agent was not answering.
+            try? FileManager.default.removeItem(at: AgentPaths.pendingReportUrl)
             if !stateStore.snapshot().isDndSyncEnabled {
                 return "ok: dnd sync disabled"
             }
@@ -303,14 +324,22 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 return "ok: echo ignored"
             }
             do {
-                let updated = try stateStore.update { state -> PersistedAgentState in
-                    let next = StateMerger.nextUserState(
-                        isDndOn: reportedIsDndOn,
-                        highestSeenVersion: state.stateVersion
-                    )
+                let changed = try stateStore.update { state -> PersistedAgentState? in
+                    // A report shows the Mac's real DND value, so nothing is outstanding.
+                    state.failedApplyIsDndOn = nil
+                    guard let next = StateMerger.localChange(
+                        current: state.syncState,
+                        observedIsDndOn: reportedIsDndOn
+                    ) else {
+                        return nil
+                    }
                     state.isDndOn = next.isDndOn
                     state.stateVersion = next.stateVersion
                     return state
+                }
+                guard let updated = changed else {
+                    AgentPaths.appendLog("report matches known state: \(parts[1])")
+                    return "ok: unchanged"
                 }
                 AgentPaths.appendLog("local report: dnd=\(updated.isDndOn) v=\(updated.stateVersion)")
                 sendCurrentStateToPeer(reason: "user-report")
@@ -338,6 +367,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 state.peerName = nil
                 state.outgoingCounter = 0
                 state.lastAcceptedCounter = 0
+                state.lastAcceptedAckCounter = 0
                 state.lastSyncResult = "unpaired"
             }
             AgentPaths.appendLog("unpaired and cleared pairing secret")
@@ -354,6 +384,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             try? stateStore.update { $0.isPaused = false }
             AgentPaths.appendLog("sync resumed")
             refreshMenuBar()
+            retryFailedApply()
             sendCurrentStateToPeer(reason: "resume")
             return "ok"
 
@@ -422,7 +453,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             }
         }
 
-        guard let message = decodedMessage, let keys = activeKeys else {
+        // The listener accepts requests only; acks are read by the side that dialed.
+        guard let message = decodedMessage, let keys = activeKeys, message.type != .ack else {
             return nil
         }
 
@@ -438,7 +470,6 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             pendingPairingExpiresAt = nil
             pairingLock.unlock()
             AgentPaths.appendLog("pairing completed")
-            sendDeviceInfoToPeer()
             Task { @MainActor [weak self] in
                 self?.setupWindowController?.viewModel.pairingQrImage = nil
                 self?.setupWindowController?.viewModel.pairingString = nil
@@ -456,13 +487,14 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         case .deviceInfo:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState) in
-                    if completedNewPairing { state.outgoingCounter = 0 }
-                    state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
+                    state.acceptRequest(
+                        counter: message.messageCounter,
+                        remoteIp: remoteIp,
+                        isNewPairing: completedNewPairing
+                    )
                     if let name = message.deviceName, !name.isEmpty {
                         state.peerName = name
                     }
-                    state.outgoingCounter += 1
                     return (state.outgoingCounter, state.syncState)
                 }
                 responseCounter = result.0
@@ -477,10 +509,11 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         case .notificationPosted:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
-                    if completedNewPairing { state.outgoingCounter = 0 }
-                    state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
-                    state.outgoingCounter += 1
+                    state.acceptRequest(
+                        counter: message.messageCounter,
+                        remoteIp: remoteIp,
+                        isNewPairing: completedNewPairing
+                    )
                     return (state.outgoingCounter, state.syncState, !state.isPaused && state.isNotificationsEnabled)
                 }
                 responseCounter = result.0
@@ -501,10 +534,11 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         case .notificationRemoved:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState) in
-                    if completedNewPairing { state.outgoingCounter = 0 }
-                    state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
-                    state.outgoingCounter += 1
+                    state.acceptRequest(
+                        counter: message.messageCounter,
+                        remoteIp: remoteIp,
+                        isNewPairing: completedNewPairing
+                    )
                     return (state.outgoingCounter, state.syncState)
                 }
                 responseCounter = result.0
@@ -520,10 +554,11 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         case .notificationActive:
             do {
                 let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
-                    if completedNewPairing { state.outgoingCounter = 0 }
-                    state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
-                    state.outgoingCounter += 1
+                    state.acceptRequest(
+                        counter: message.messageCounter,
+                        remoteIp: remoteIp,
+                        isNewPairing: completedNewPairing
+                    )
                     return (state.outgoingCounter, state.syncState, !state.isPaused && state.isNotificationsEnabled)
                 }
                 responseCounter = result.0
@@ -536,17 +571,17 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 return nil
             }
 
-        case .state, .ack:
+        case .state:
             do {
                 let result = try stateStore.update { state -> (Bool?, Int64, SyncState) in
-                    if completedNewPairing { state.outgoingCounter = 0 }
-                    state.lastAcceptedCounter = message.messageCounter
-                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
-                    let activeDnd = !state.isPaused && state.isDndSyncEnabled
-                    let merge = StateMerger.merge(
-                        current: state.syncState,
-                        incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
+                    state.acceptRequest(
+                        counter: message.messageCounter,
+                        remoteIp: remoteIp,
+                        isNewPairing: completedNewPairing
                     )
+                    let activeDnd = !state.isPaused && state.isDndSyncEnabled
+                    let incoming = SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
+                    let merge = StateMerger.merge(current: state.syncState, incoming: incoming)
                     let applyTarget: Bool?
                     if activeDnd && merge.didChangeLocalState {
                         state.isDndOn = merge.state.isDndOn
@@ -558,10 +593,14 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                     } else {
                         applyTarget = nil
                     }
-                    state.outgoingCounter += 1
                     state.lastSyncIso = Date().ISO8601Format()
                     state.lastSyncResult = "received \(message.type.rawValue)"
-                    return (applyTarget, state.outgoingCounter, state.syncState)
+                    let reply = StateMerger.ackState(
+                        isPaused: !activeDnd,
+                        current: state.syncState,
+                        incoming: incoming
+                    )
+                    return (applyTarget, state.outgoingCounter, reply)
                 }
                 shouldApplyDnd = result.0
                 responseCounter = result.1
@@ -570,12 +609,16 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                 return nil
             }
 
-        case .notificationReply, .notificationAction, .notificationDismiss:
+        case .ack, .notificationReply, .notificationAction, .notificationDismiss:
             return nil
         }
 
+        if completedNewPairing {
+            // Only now is the phone's address saved.
+            sendDeviceInfoToPeer()
+        }
         if let shouldApplyDnd {
-            shortcutRunner.applyDnd(isDndOn: shouldApplyDnd)
+            applyMacDnd(isDndOn: shouldApplyDnd)
         }
         refreshMenuBar()
 
@@ -603,24 +646,28 @@ final class SyncAgent: NSObject, @unchecked Sendable {
 
     private func sendNotificationReply(notificationId: String, replyText: String) {
         guard stateStore.snapshot().isNotificationsEnabled else { return }
+        // One id for every attempt, so the phone can drop duplicates.
+        let attemptId = UUID().uuidString
         sendFrameAsync { counter in
             try ProtocolMessage.notificationReply(
                 messageCounter: counter,
                 notificationId: notificationId,
                 replyText: replyText,
-                attemptId: UUID().uuidString
+                attemptId: attemptId
             )
         }
     }
 
     private func sendNotificationAction(notificationId: String, actionIndex: Int) {
         guard stateStore.snapshot().isNotificationsEnabled else { return }
+        // One id for every attempt, so the phone can drop duplicates.
+        let attemptId = UUID().uuidString
         sendFrameAsync { counter in
             try ProtocolMessage.notificationAction(
                 messageCounter: counter,
                 notificationId: notificationId,
                 actionIndex: actionIndex,
-                attemptId: UUID().uuidString
+                attemptId: attemptId
             )
         }
     }
@@ -635,19 +682,63 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         }
     }
 
-    private func exchangeWithBonjourFallback(host: String, port: UInt16, frame: Data) -> Data? {
-        if let ack = TcpSyncClient.exchange(host: host, port: port, outgoingFrame: frame) {
-            return ack
+    private enum ExchangeResult {
+        case unreachable
+        case invalidAck
+        case ack(ProtocolMessage)
+    }
+
+    /// Runs on sendQueue. Sends one request and authenticates its ack. If the saved address fails,
+    /// tries one Bonjour lookup with a fresh frame (the peer may have accepted the first counter),
+    /// and remembers the new address only after the ack proves it is our phone.
+    private func exchangeVerified(
+        snapshot: PersistedAgentState,
+        peerHost: String,
+        secret: Data,
+        keys: ProtocolKeys,
+        build: (Int64, SyncState) throws -> ProtocolMessage
+    ) -> ExchangeResult {
+        func attempt(host: String, port: UInt16) -> Data? {
+            // Persist outgoing counter BEFORE sending.
+            guard let next = try? stateStore.update({ state -> (Int64, SyncState) in
+                state.outgoingCounter += 1
+                return (state.outgoingCounter, state.syncState)
+            }),
+            let message = try? build(next.0, next.1),
+            let frame = try? FrameCodec.encode(
+                message: message,
+                sender: ProtocolConstants.senderMac,
+                key: keys.macToPhoneSymmetricKey
+            ) else {
+                return nil
+            }
+            return TcpSyncClient.exchange(host: host, port: port, outgoingFrame: frame)
         }
-        // On-demand single Bonjour lookup if saved host failed (e.g., DHCP IP change or link-local IPv6).
-        guard let resolved = BonjourPeerResolver.resolveOnce() else {
-            return nil
+
+        var discovered: (host: String, port: UInt16)?
+        var ackFrame = attempt(host: peerHost, port: snapshot.peerPort)
+        if ackFrame == nil, let resolved = BonjourPeerResolver.resolveOnce() {
+            discovered = resolved
+            ackFrame = attempt(host: resolved.host, port: resolved.port)
         }
-        try? stateStore.update {
-            $0.peerHost = resolved.host
-            $0.peerPort = resolved.port
+        guard let ackFrame else { return .unreachable }
+
+        guard let ack = try? FrameCodec.decode(
+            frameData: ackFrame,
+            expectedSender: ProtocolConstants.senderPhone,
+            key: keys.phoneToMacSymmetricKey,
+            lastAcceptedCounter: stateStore.snapshot().effectiveLastAcceptedAckCounter
+        ), ack.type == .ack, KeychainSecretStore.loadSecret() == secret else {
+            return .invalidAck
         }
-        return TcpSyncClient.exchange(host: resolved.host, port: resolved.port, outgoingFrame: frame)
+        try? stateStore.update { state in
+            state.lastAcceptedAckCounter = ack.messageCounter
+            if let discovered {
+                state.peerHost = discovered.host
+                state.peerPort = discovered.port
+            }
+        }
+        return .ack(ack)
     }
 
     private func sendFrameAsync(_ builder: @escaping @Sendable (Int64) throws -> ProtocolMessage) {
@@ -660,110 +751,122 @@ final class SyncAgent: NSObject, @unchecked Sendable {
                   let keys = try? ProtocolKeys(pairingSecret: secret) else {
                 return
             }
-            guard let counter = try? self.stateStore.update({ state -> Int64 in
-                state.outgoingCounter += 1
-                return state.outgoingCounter
-            }),
-            let message = try? builder(counter),
-            let frame = try? FrameCodec.encode(
-                message: message,
-                sender: ProtocolConstants.senderMac,
-                key: keys.macToPhoneSymmetricKey
-            ),
-            let ackFrame = self.exchangeWithBonjourFallback(
-                host: peerHost,
-                port: snapshot.peerPort,
-                frame: frame
-            ) else {
-                return
+            _ = self.exchangeVerified(snapshot: snapshot, peerHost: peerHost, secret: secret, keys: keys) { counter, _ in
+                try builder(counter)
             }
-            let latest = self.stateStore.snapshot()
-            guard let ack = try? FrameCodec.decode(
-                frameData: ackFrame,
-                expectedSender: ProtocolConstants.senderPhone,
-                key: keys.phoneToMacSymmetricKey,
-                lastAcceptedCounter: latest.lastAcceptedCounter
-            ) else {
-                return
-            }
-            try? self.stateStore.update { $0.lastAcceptedCounter = ack.messageCounter }
         }
     }
 
-    private func sendCurrentStateToPeer(reason: String) {
-        sendQueue.async { [weak self] in
+    /// Runs the shortcut and remembers a failure so status can show it and it can be retried.
+    private func applyMacDnd(isDndOn: Bool) {
+        shortcutRunner.applyDnd(isDndOn: isDndOn) { [weak self] succeeded in
             guard let self else { return }
-            let snapshot = self.stateStore.snapshot()
-            guard !snapshot.isPaused,
-                  snapshot.isDndSyncEnabled,
-                  let peerHost = snapshot.peerHost, !peerHost.isEmpty,
-                  let secret = KeychainSecretStore.loadSecret(),
-                  let keys = try? ProtocolKeys(pairingSecret: secret) else {
-                return
-            }
-
-            guard let counterAndState = try? self.stateStore.update({ state -> (Int64, SyncState) in
-                state.outgoingCounter += 1
-                return (state.outgoingCounter, state.syncState)
-            }) else {
-                return
-            }
-
-            guard let message = try? ProtocolMessage(
-                type: .state,
-                isDndOn: counterAndState.1.isDndOn,
-                stateVersion: counterAndState.1.stateVersion,
-                messageCounter: counterAndState.0
-            ),
-            let frame = try? FrameCodec.encode(
-                message: message,
-                sender: ProtocolConstants.senderMac,
-                key: keys.macToPhoneSymmetricKey
-            ) else {
-                return
-            }
-
-            guard let ackFrame = self.exchangeWithBonjourFallback(
-                host: peerHost,
-                port: snapshot.peerPort,
-                frame: frame
-            ) else {
-                AgentPaths.appendLog("send failed (\(reason)) to peer")
-                try? self.stateStore.update { $0.lastSyncResult = "send failed (\(reason))" }
-                return
-            }
-
-            let latest = self.stateStore.snapshot()
-            guard let ack = try? FrameCodec.decode(
-                frameData: ackFrame,
-                expectedSender: ProtocolConstants.senderPhone,
-                key: keys.phoneToMacSymmetricKey,
-                lastAcceptedCounter: latest.lastAcceptedCounter
-            ) else {
-                AgentPaths.appendLog("ack validation failed (\(reason))")
-                return
-            }
-
-            let applyTarget = try? self.stateStore.update { state -> Bool? in
-                state.lastAcceptedCounter = ack.messageCounter
-                state.lastSyncIso = Date().ISO8601Format()
-                state.lastSyncResult = "synced (\(reason))"
-                let merge = StateMerger.merge(
-                    current: state.syncState,
-                    incoming: SyncState(isDndOn: ack.isDndOn, stateVersion: ack.stateVersion)
-                )
-                state.stateVersion = merge.state.stateVersion
-                if merge.didChangeLocalState {
-                    state.isDndOn = merge.state.isDndOn
-                    return merge.state.isDndOn
-                }
-                return nil
-            }
-            if let applyTarget {
-                self.shortcutRunner.applyDnd(isDndOn: applyTarget)
+            try? self.stateStore.update { state in
+                // Ignore the outcome if DND has changed again in the meantime.
+                guard state.isDndOn == isDndOn else { return }
+                state.failedApplyIsDndOn = succeeded ? nil : isDndOn
             }
             self.refreshMenuBar()
         }
+    }
+
+    /// Called on start, resume, wake, and network changes; never on a timer.
+    private func retryFailedApply() {
+        let state = stateStore.snapshot()
+        guard !state.isPaused, state.isDndSyncEnabled, let target = state.failedApplyIsDndOn, target == state.isDndOn else { return }
+        applyMacDnd(isDndOn: target)
+    }
+
+    private func failedShortcutWarning(_ state: PersistedAgentState) -> String? {
+        guard let target = state.failedApplyIsDndOn, target == state.isDndOn else { return nil }
+        return "Shortcut \"\(target ? ShortcutRunner.onShortcutName : ShortcutRunner.offShortcutName)\" failed; Mac DND may be wrong"
+    }
+
+    private func sendCurrentStateToPeer(reason: String) {
+        // Each send reads the latest state, so one queued send covers any number of requests.
+        sendPendingLock.lock()
+        let alreadyPending = isSendPending
+        isSendPending = true
+        sendPendingLock.unlock()
+        if alreadyPending { return }
+
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            self.sendPendingLock.lock()
+            self.isSendPending = false
+            self.sendPendingLock.unlock()
+            self.performSend(reason: reason, attempt: 0)
+        }
+    }
+
+    /// Runs on sendQueue. Retries a bounded number of times if the peer cannot be reached.
+    private func performSend(reason: String, attempt: Int) {
+        pendingRetry?.cancel()
+        pendingRetry = nil
+        let snapshot = stateStore.snapshot()
+        guard !snapshot.isPaused,
+              snapshot.isDndSyncEnabled,
+              let peerHost = snapshot.peerHost, !peerHost.isEmpty,
+              let secret = KeychainSecretStore.loadSecret(),
+              let keys = try? ProtocolKeys(pairingSecret: secret) else {
+            return
+        }
+
+        let result = exchangeVerified(snapshot: snapshot, peerHost: peerHost, secret: secret, keys: keys) { counter, current in
+            try ProtocolMessage(
+                type: .state,
+                isDndOn: current.isDndOn,
+                stateVersion: current.stateVersion,
+                messageCounter: counter
+            )
+        }
+        let ack: ProtocolMessage
+        switch result {
+        case .unreachable:
+            AgentPaths.appendLog("send failed (\(reason)) to peer")
+            try? stateStore.update { $0.lastSyncResult = "send failed (\(reason))" }
+            scheduleRetry(reason: reason, failedAttempt: attempt)
+            return
+        case .invalidAck:
+            AgentPaths.appendLog("ack validation failed (\(reason))")
+            return
+        case .ack(let message):
+            ack = message
+        }
+
+        let applyTarget = try? stateStore.update { state -> Bool? in
+            state.lastSyncIso = Date().ISO8601Format()
+            state.lastSyncResult = "synced (\(reason))"
+            // Paused or switched off while the exchange was in flight: ignore the state.
+            if state.isPaused || !state.isDndSyncEnabled { return nil }
+            let merge = StateMerger.merge(
+                current: state.syncState,
+                incoming: SyncState(isDndOn: ack.isDndOn, stateVersion: ack.stateVersion)
+            )
+            state.stateVersion = merge.state.stateVersion
+            if merge.didChangeLocalState {
+                state.isDndOn = merge.state.isDndOn
+                return merge.state.isDndOn
+            }
+            return nil
+        }
+        if let applyTarget {
+            applyMacDnd(isDndOn: applyTarget)
+        }
+        if attempt > 0 {
+            AgentPaths.appendLog("send succeeded on retry \(attempt) (\(reason))")
+        }
+        refreshMenuBar()
+    }
+
+    private func scheduleRetry(reason: String, failedAttempt: Int) {
+        let delays = ProtocolConstants.sendRetryDelaysSeconds
+        guard failedAttempt < delays.count else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            self?.performSend(reason: reason, attempt: failedAttempt + 1)
+        }
+        pendingRetry = retry
+        sendQueue.asyncAfter(deadline: .now() + .seconds(delays[failedAttempt]), execute: retry)
     }
 
     private func shortStatusLine() -> String {
@@ -773,6 +876,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
         if state.isPaused { return "Sync paused" }
         let peer = state.peerName ?? "phone"
         if !state.isDndSyncEnabled { return "\(peer) · Notifications only" }
+        if let warning = failedShortcutWarning(state) { return warning }
         return state.isDndOn ? "\(peer) · DND On (last known)" : "\(peer) · DND Off (last known)"
     }
 
@@ -788,7 +892,8 @@ final class SyncAgent: NSObject, @unchecked Sendable {
     private func detailedStatus() -> String {
         let state = stateStore.snapshot()
         let isPaired = KeychainSecretStore.loadSecret() != nil
-        return [
+        let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
+        return ([
             "Version: 1.2.1 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
@@ -800,7 +905,7 @@ final class SyncAgent: NSObject, @unchecked Sendable {
             "Last known DND: \(state.isDndOn ? "on" : "off") (v\(state.stateVersion))",
             "Note: macOS has no public API to read current Focus state; value above is last known on disk.",
             "Last sync: \(state.lastSyncIso ?? "never") (\(state.lastSyncResult ?? "none"))"
-        ].joined(separator: "\n")
+        ] + warning).joined(separator: "\n")
     }
 
     private func refreshMenuBar() {

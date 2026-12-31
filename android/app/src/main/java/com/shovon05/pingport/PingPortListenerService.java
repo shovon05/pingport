@@ -14,8 +14,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Base64;
@@ -36,14 +36,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Core Android service: hosts the encrypted TCP listener, syncs DND, mirrors rich Android -> Mac
@@ -82,8 +85,13 @@ public class PingPortListenerService extends NotificationListenerService {
     private NotificationForwardSettings forwardSettings;
     private NotificationManager notificationManager;
     private ConnectivityManager connectivityManager;
+    /** Both guarded by serverLock. */
     private TcpSyncServer tcpServer;
-    private ExecutorService senderExecutor;
+    private boolean shouldListen;
+    private final Object serverLock = new Object();
+    private ScheduledExecutorService senderExecutor;
+    /** Only touched on senderExecutor. */
+    private Future<?> pendingRetry;
     private ConnectivityManager.NetworkCallback networkCallback;
 
     private final ConcurrentHashMap<String, ReplyTarget> replyTargets = new ConcurrentHashMap<>();
@@ -104,9 +112,8 @@ public class PingPortListenerService extends NotificationListenerService {
         }
     };
 
-    private final Object echoLock = new Object();
-    private Boolean applyingTargetIsDndOn;
-    private long lastAppliedElapsedMs;
+    /** Guards every read-merge-save of the sync state across main, server, and sender threads. */
+    private final Object stateLock = new Object();
 
     public static void triggerImmediateSync(Context context, String reason) {
         PingPortListenerService instance = activeInstance;
@@ -136,16 +143,19 @@ public class PingPortListenerService extends NotificationListenerService {
         forwardSettings = NotificationForwardSettings.getInstance(this);
         notificationManager = getSystemService(NotificationManager.class);
         connectivityManager = getSystemService(ConnectivityManager.class);
-        senderExecutor = Executors.newSingleThreadExecutor();
+        senderExecutor = Executors.newSingleThreadScheduledExecutor();
         activeInstance = this;
     }
 
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
-        startTcpServer();
+        reconcileLocalState();
+        synchronized (serverLock) {
+            shouldListen = true;
+        }
+        startTcpServer(0);
         registerNetworkCallback();
-        seedInitialLocalStateIfNeeded();
         sendCurrentStateAsync("listener-connected");
         sendDeviceInfoAsync();
         publishActiveSnapshotAsync();
@@ -178,24 +188,41 @@ public class PingPortListenerService extends NotificationListenerService {
     @Override
     public void onInterruptionFilterChanged(int interruptionFilter) {
         super.onInterruptionFilterChanged(interruptionFilter);
-        boolean isDndOn = interruptionFilter != INTERRUPTION_FILTER_ALL;
-        long nowElapsed = SystemClock.elapsedRealtime();
-        synchronized (echoLock) {
-            if (applyingTargetIsDndOn != null) {
-                boolean withinCooldown = (nowElapsed - lastAppliedElapsedMs)
-                        < ProtocolKeys.RECONCILE_COOLDOWN_MILLISECONDS;
-                if (withinCooldown && applyingTargetIsDndOn == isDndOn) {
-                    return;
-                }
-                applyingTargetIsDndOn = null;
-            }
-        }
-
-        StateMerger.SyncState current = store.getSyncState();
-        StateMerger.SyncState next = StateMerger.nextUserState(isDndOn, current.getStateVersion());
-        store.saveSyncState(next);
-        if (store.isDndSyncEnabled()) {
+        if (recordLocalDnd() && store.isDndSyncEnabled()) {
             sendCurrentStateAsync("user-change");
+        }
+    }
+
+    /**
+     * Stores the phone's actual DND value if it differs from the stored one. Reading the current
+     * filter instead of the callback argument makes echoes of applyLocalDnd match and be ignored.
+     */
+    private boolean recordLocalDnd() {
+        if (notificationManager == null) {
+            return false;
+        }
+        synchronized (stateLock) {
+            boolean isDndOn = notificationManager.getCurrentInterruptionFilter()
+                    != NotificationManager.INTERRUPTION_FILTER_ALL;
+            StateMerger.SyncState next = StateMerger.localChange(store.getSyncState(), isDndOn);
+            store.setApplyPending(false);
+            if (next == null) {
+                return false;
+            }
+            store.saveSyncState(next);
+            return true;
+        }
+    }
+
+    /** Catches DND changes made while the listener was not connected. */
+    private void reconcileLocalState() {
+        synchronized (stateLock) {
+            if (store.isApplyPending()) {
+                // The mismatch is ours (a Mac change we could not apply), not a user change.
+                applyLocalDnd(store.getSyncState().isDndOn());
+                return;
+            }
+            recordLocalDnd();
         }
     }
 
@@ -377,22 +404,8 @@ public class PingPortListenerService extends NotificationListenerService {
                         }
                     }
                 }
-                byte[] secret = store.loadPairingSecret();
-                String macHost = store.getMacHost();
-                if (secret == null || macHost == null || macHost.isEmpty()) {
-                    return;
-                }
-                ProtocolKeys keys = new ProtocolKeys(secret);
-                long counter = store.allocateAndPersistNextOutgoingCounter();
-                ProtocolMessage snapshot = ProtocolMessage.notificationActive(counter, ids);
-                byte[] frame = FrameCodec.encode(snapshot, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
-                byte[] ackFrame = exchangeWithNsdFallback(macHost, store.getMacPort(), frame);
-                if (ackFrame == null) {
-                    return;
-                }
-                ProtocolMessage ack = FrameCodec.decode(
-                        ackFrame, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), store.getLastAcceptedCounter());
-                store.saveLastAcceptedCounter(ack.getMessageCounter());
+                exchangeAndVerify(() -> ProtocolMessage.notificationActive(
+                        store.allocateAndPersistNextOutgoingCounter(), ids));
             } catch (Exception ignored) {
                 // Best-effort snapshot reconciliation.
             }
@@ -606,7 +619,9 @@ public class PingPortListenerService extends NotificationListenerService {
     private String extractPictureBase64(Bundle extras) {
         if (extras == null) return null;
         try {
-            Bitmap original = extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap.class);
+            Bitmap original = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ? extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap.class)
+                    : extras.getParcelable(Notification.EXTRA_PICTURE);
             if (original == null || original.getWidth() <= 0 || original.getHeight() <= 0) {
                 return null;
             }
@@ -670,34 +685,34 @@ public class PingPortListenerService extends NotificationListenerService {
         return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
-    private void seedInitialLocalStateIfNeeded() {
-        if (notificationManager == null) {
-            return;
-        }
-        boolean isDndOn = notificationManager.getCurrentInterruptionFilter()
-                != NotificationManager.INTERRUPTION_FILTER_ALL;
-        StateMerger.SyncState current = store.getSyncState();
-        if (current.getStateVersion() == 0 && current.isDndOn() != isDndOn) {
-            store.saveSyncState(new StateMerger.SyncState(isDndOn, 1L));
-        }
-    }
-
-    private void startTcpServer() {
-        if (tcpServer != null) {
-            return;
-        }
-        tcpServer = new TcpSyncServer(store.getListenPort(), this::handleIncomingFrame);
-        try {
-            tcpServer.start();
-        } catch (IOException exception) {
-            store.saveLastSyncText("listener bind failed");
+    /** Starts listening, retrying a bounded number of times if the port is busy. */
+    private void startTcpServer(int attempt) {
+        synchronized (serverLock) {
+            if (!shouldListen || tcpServer != null) {
+                return;
+            }
+            TcpSyncServer server = new TcpSyncServer(store.getListenPort(), this::handleIncomingFrame);
+            try {
+                server.start();
+                tcpServer = server;
+            } catch (IOException exception) {
+                store.saveLastSyncText("port " + store.getListenPort() + " is busy; cannot receive from Mac");
+                int[] delays = ProtocolKeys.SEND_RETRY_DELAYS_SECONDS;
+                if (attempt < delays.length && !senderExecutor.isShutdown()) {
+                    senderExecutor.schedule(
+                            () -> startTcpServer(attempt + 1), delays[attempt], TimeUnit.SECONDS);
+                }
+            }
         }
     }
 
     private void stopTcpServer() {
-        if (tcpServer != null) {
-            tcpServer.stop();
-            tcpServer = null;
+        synchronized (serverLock) {
+            shouldListen = false;
+            if (tcpServer != null) {
+                tcpServer.stop();
+                tcpServer = null;
+            }
         }
     }
 
@@ -708,6 +723,8 @@ public class PingPortListenerService extends NotificationListenerService {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
+                // One extra try, no new retry chain, in case the port was busy for longer.
+                startTcpServer(ProtocolKeys.SEND_RETRY_DELAYS_SECONDS.length);
                 sendCurrentStateAsync("network-available");
                 publishActiveSnapshotAsync();
             }
@@ -739,11 +756,17 @@ public class PingPortListenerService extends NotificationListenerService {
                     keys.getMacToPhoneKey(),
                     store.getLastAcceptedCounter());
 
+            // The listener accepts requests only; acks are read by the side that dialed.
+            if (incoming.getType() == ProtocolMessage.MessageType.ACK) {
+                return null;
+            }
+
             store.saveLastAcceptedCounter(incoming.getMessageCounter());
             if (remoteHostAddress != null && !remoteHostAddress.isEmpty()) {
                 store.updateMacHost(remoteHostAddress);
             }
 
+            StateMerger.SyncState replyState = null;
             if (incoming.getType() == ProtocolMessage.MessageType.NOTIFICATION_REPLY) {
                 if (!store.isPaused() && store.isNotificationsEnabled()) {
                     handleNotificationReply(incoming);
@@ -758,24 +781,24 @@ public class PingPortListenerService extends NotificationListenerService {
                 }
             } else if (incoming.getType() == ProtocolMessage.MessageType.DEVICE_INFO) {
                 store.savePeerName(incoming.getDeviceName());
-            } else if (incoming.getType() == ProtocolMessage.MessageType.STATE
-                    || incoming.getType() == ProtocolMessage.MessageType.ACK) {
-                StateMerger.SyncState current = store.getSyncState();
-                StateMerger.MergeResult merge = StateMerger.merge(
-                        current,
-                        new StateMerger.SyncState(incoming.isDndOn(), incoming.getStateVersion()));
-                if (!store.isPaused() && store.isDndSyncEnabled()) {
-                    store.saveSyncState(merge.getState());
-                    if (merge.didChangeLocalState()) {
-                        applyLocalDnd(merge.getState().isDndOn());
+            } else if (incoming.getType() == ProtocolMessage.MessageType.STATE) {
+                StateMerger.SyncState incomingState =
+                        new StateMerger.SyncState(incoming.isDndOn(), incoming.getStateVersion());
+                synchronized (stateLock) {
+                    boolean isActive = !store.isPaused() && store.isDndSyncEnabled();
+                    if (isActive) {
+                        mergeAndApply(incomingState);
                     }
+                    replyState = StateMerger.ackState(!isActive, store.getSyncState(), incomingState);
                 }
                 store.saveLastSyncText(Instant.now().toString() + " (received)");
             } else {
                 return null;
             }
 
-            StateMerger.SyncState replyState = store.getSyncState();
+            if (replyState == null) {
+                replyState = store.getSyncState();
+            }
             long ackCounter = store.allocateAndPersistNextOutgoingCounter();
             ProtocolMessage ack = new ProtocolMessage(
                     ProtocolMessage.MessageType.ACK,
@@ -785,6 +808,15 @@ public class PingPortListenerService extends NotificationListenerService {
             return FrameCodec.encode(ack, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
         } catch (Exception ignored) {
             return null;
+        }
+    }
+
+    /** Caller must hold stateLock. */
+    private void mergeAndApply(StateMerger.SyncState incoming) {
+        StateMerger.MergeResult merge = StateMerger.merge(store.getSyncState(), incoming);
+        store.saveSyncState(merge.getState());
+        if (merge.didChangeLocalState()) {
+            applyLocalDnd(merge.getState().isDndOn());
         }
     }
 
@@ -806,27 +838,15 @@ public class PingPortListenerService extends NotificationListenerService {
                 if (store.isPaused() || !store.isNotificationsEnabled()) {
                     return;
                 }
-                byte[] secret = store.loadPairingSecret();
-                String macHost = store.getMacHost();
-                if (secret == null || macHost == null || macHost.isEmpty()) {
+                if (!store.isPaired()) {
                     return;
                 }
-                ProtocolKeys keys = new ProtocolKeys(secret);
-                ProtocolMessage message = messageSupplier.create();
-                byte[] frame = FrameCodec.encode(message, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
-                byte[] ackFrame = exchangeWithNsdFallback(macHost, store.getMacPort(), frame);
-                if (ackFrame == null) {
+                if (exchangeAndVerify(messageSupplier) == null) {
                     if (logAppName != null) {
                         SentNotificationLog.record(logAppName, logTitle, "Unreachable");
                     }
                     return;
                 }
-                ProtocolMessage ack = FrameCodec.decode(
-                        ackFrame,
-                        ProtocolKeys.SENDER_MAC,
-                        keys.getMacToPhoneKey(),
-                        store.getLastAcceptedCounter());
-                store.saveLastAcceptedCounter(ack.getMessageCounter());
                 if (logAppName != null) {
                     SentNotificationLog.record(logAppName, logTitle, successStatus);
                 }
@@ -854,50 +874,47 @@ public class PingPortListenerService extends NotificationListenerService {
         if (senderExecutor == null || senderExecutor.isShutdown()) {
             return;
         }
-        senderExecutor.execute(() -> sendCurrentStateBlocking(reason));
+        senderExecutor.execute(() -> sendCurrentStateBlocking(reason, 0));
     }
 
-    private void sendCurrentStateBlocking(String reason) {
+    private void scheduleRetry(String reason, int failedAttempt) {
+        int[] delays = ProtocolKeys.SEND_RETRY_DELAYS_SECONDS;
+        if (failedAttempt >= delays.length || senderExecutor.isShutdown()) {
+            return;
+        }
+        pendingRetry = senderExecutor.schedule(
+                () -> sendCurrentStateBlocking(reason, failedAttempt + 1),
+                delays[failedAttempt],
+                TimeUnit.SECONDS);
+    }
+
+    private void sendCurrentStateBlocking(String reason, int attempt) {
+        if (pendingRetry != null) {
+            pendingRetry.cancel(false);
+            pendingRetry = null;
+        }
         try {
-            if (store.isPaused() || !store.isDndSyncEnabled()) {
+            if (store.isPaused() || !store.isDndSyncEnabled() || !store.isPaired()) {
                 return;
             }
-            byte[] secret = store.loadPairingSecret();
-            String macHost = store.getMacHost();
-            int macPort = store.getMacPort();
-            if (secret == null || macHost == null || macHost.isEmpty()) {
-                return;
-            }
-
-            ProtocolKeys keys = new ProtocolKeys(secret);
-            StateMerger.SyncState currentState = store.getSyncState();
-            long outgoingCounter = store.allocateAndPersistNextOutgoingCounter();
-            ProtocolMessage message = new ProtocolMessage(
-                    ProtocolMessage.MessageType.STATE,
-                    currentState.isDndOn(),
-                    currentState.getStateVersion(),
-                    outgoingCounter);
-            byte[] frame = FrameCodec.encode(message, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
-
-            byte[] ackFrame = exchangeWithNsdFallback(macHost, macPort, frame);
-            if (ackFrame == null) {
+            ProtocolMessage ack = exchangeAndVerify(() -> {
+                StateMerger.SyncState state = store.getSyncState();
+                return new ProtocolMessage(
+                        ProtocolMessage.MessageType.STATE,
+                        state.isDndOn(),
+                        state.getStateVersion(),
+                        store.allocateAndPersistNextOutgoingCounter());
+            });
+            if (ack == null) {
                 store.saveLastSyncText("send failed (" + reason + ")");
+                scheduleRetry(reason, attempt);
                 return;
             }
 
-            ProtocolMessage ack = FrameCodec.decode(
-                    ackFrame,
-                    ProtocolKeys.SENDER_MAC,
-                    keys.getMacToPhoneKey(),
-                    store.getLastAcceptedCounter());
-            store.saveLastAcceptedCounter(ack.getMessageCounter());
-
-            StateMerger.MergeResult merge = StateMerger.merge(
-                    store.getSyncState(),
-                    new StateMerger.SyncState(ack.isDndOn(), ack.getStateVersion()));
-            store.saveSyncState(merge.getState());
-            if (merge.didChangeLocalState()) {
-                applyLocalDnd(merge.getState().isDndOn());
+            synchronized (stateLock) {
+                if (!store.isPaused() && store.isDndSyncEnabled()) {
+                    mergeAndApply(new StateMerger.SyncState(ack.isDndOn(), ack.getStateVersion()));
+                }
             }
             store.saveLastSyncText(Instant.now().toString() + " (" + reason + ")");
         } catch (Exception ignored) {
@@ -905,35 +922,63 @@ public class PingPortListenerService extends NotificationListenerService {
         }
     }
 
-    private byte[] exchangeWithNsdFallback(String macHost, int macPort, byte[] frame) {
-        byte[] ackFrame = TcpSyncClient.exchange(macHost, macPort, frame);
+    /**
+     * Runs on senderExecutor. Sends one request and authenticates its ack; returns null if the Mac
+     * is unreachable. The supplier runs once per attempt so a retry never reuses a counter.
+     */
+    private ProtocolMessage exchangeAndVerify(MessageSupplier supplier) throws Exception {
+        byte[] secret = store.loadPairingSecret();
+        String macHost = store.getMacHost();
+        if (secret == null || macHost == null || macHost.isEmpty()) {
+            return null;
+        }
+        ProtocolKeys keys = new ProtocolKeys(secret);
+        byte[] ackFrame = TcpSyncClient.exchange(macHost, store.getMacPort(), encodeRequest(supplier, keys));
+        String discoveredHost = null;
         if (ackFrame == null) {
             NsdMacResolver.ResolvedEndpoint resolved = NsdMacResolver.resolveOnce(this);
             if (resolved != null) {
-                store.updateMacHost(resolved.host);
-                ackFrame = TcpSyncClient.exchange(resolved.host, resolved.port, frame);
+                discoveredHost = resolved.host;
+                ackFrame = TcpSyncClient.exchange(resolved.host, resolved.port, encodeRequest(supplier, keys));
             }
         }
-        return ackFrame;
+        if (ackFrame == null) {
+            return null;
+        }
+
+        ProtocolMessage ack = FrameCodec.decode(
+                ackFrame,
+                ProtocolKeys.SENDER_MAC,
+                keys.getMacToPhoneKey(),
+                store.getLastAcceptedAckCounter());
+        if (ack.getType() != ProtocolMessage.MessageType.ACK
+                || !Arrays.equals(secret, store.loadPairingSecret())) {
+            throw new ProtocolException("Unexpected reply from Mac");
+        }
+        store.saveLastAcceptedAckCounter(ack.getMessageCounter());
+        if (discoveredHost != null) {
+            // Only remember a discovered host once it proved it is our Mac.
+            store.updateMacHost(discoveredHost);
+        }
+        return ack;
+    }
+
+    private static byte[] encodeRequest(MessageSupplier supplier, ProtocolKeys keys) throws Exception {
+        return FrameCodec.encode(supplier.create(), ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
     }
 
     private void applyLocalDnd(boolean turnOn) {
+        store.setApplyPending(true);
         if (notificationManager == null || !notificationManager.isNotificationPolicyAccessGranted()) {
             return;
-        }
-        synchronized (echoLock) {
-            applyingTargetIsDndOn = turnOn;
-            lastAppliedElapsedMs = SystemClock.elapsedRealtime();
         }
         try {
             int filter = turnOn
                     ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     : NotificationManager.INTERRUPTION_FILTER_ALL;
             notificationManager.setInterruptionFilter(filter);
+            store.setApplyPending(false);
         } catch (RuntimeException exception) {
-            synchronized (echoLock) {
-                applyingTargetIsDndOn = null;
-            }
             store.saveLastSyncText("apply DND failed");
         }
     }

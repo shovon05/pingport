@@ -106,6 +106,13 @@ actions are ignored on Android by bounded 128-entry `ReplyGuard` caches.
 - Each receiver persists the highest accepted `messageCounter` from its peer
   **only after** frame length, version, sender, AES-GCM tag, and JSON
   validation succeed.
+- Accepted counters are tracked separately for `"ack"` messages and for all
+  other messages (requests). Both devices may dial at once, so a request and an
+  `"ack"` can arrive out of order on two connections; within each group, order
+  is guaranteed.
+- A listener never accepts `"ack"`; a dialer accepts only `"ack"`.
+- Counters belong to a pairing secret. Pairing again with the same code must
+  not reset them.
 - Any incoming message with `messageCounter <= lastAcceptedCounter` is
   rejected silently with no state change.
 
@@ -120,15 +127,30 @@ actions are ignored on Android by bounded 128-entry `ReplyGuard` caches.
   3. If `incoming.stateVersion == current.stateVersion`: **DND on wins**
      (`isDndOn = incoming.isDndOn || current.isDndOn`).
 - Mac ignores matching echo reports while running a Shortcut and for **5 s**
-  after exit; Android applies a **3 s** cooldown after `setInterruptionFilter`.
+  after exit. Android needs no cooldown: its own change already equals the
+  stored state, so the callback is not a change.
   Opposite reports are treated immediately as real user actions.
+- A Shortcut still running after **20 s** is stopped and counted as failed. The
+  Mac shows a warning and tries again on start, resume, wake, or network change.
 - When a peer receives a `"state"` message, it merges the state, applies any
   change locally, and replies with an `"ack"` frame carrying the receiver's
   **current** state (so the sender converges too).
+- A receiver that is **paused** or has DND sync turned off changes nothing locally and its `"ack"` echoes the
+  sender's own state, so it never changes the sender.
+- A local observation equal to the stored state is not a change and does not
+  bump `stateVersion`.
+- On start, each device compares or replays DND changes that happened while it
+  was not running and treats them as local user changes.
 
 ## 7. Transport & Discovery
 
 - Direct TCP, one connection handled at a time, read timeout **3 seconds**.
+- Either side dials the other when its state changes or on recovery events
+  (Mac wake, network change, phone service connect, agent start), sends one
+  request frame, reads one `"ack"` frame, and closes. No connection is held
+  open.
+- A failed `"state"` send is retried after 2, 10, and 30 seconds, then dropped until the
+  next event. A newer send replaces pending retries. There is no polling.
 - Default ports: Mac `47820`, Phone `47821` (configurable).
 - Bonjour/NSD service type: `_pingport._tcp` with no pair identifier, secret, or
   sensitive TXT records.

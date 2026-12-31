@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Typeface;
@@ -110,6 +111,13 @@ public class SettingsActivity extends Activity {
     private Page currentPage = Page.HOME;
     private boolean permissionPromptShownThisSession;
     private List<AppEntry> cachedApps;
+    /** Field, not a lambda argument: SharedPreferences only keeps a weak reference. */
+    private final SharedPreferences.OnSharedPreferenceChangeListener storeListener =
+            (preferences, key) -> runOnUiThread(() -> {
+                if (currentPage == Page.HOME) {
+                    refreshHome();
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -159,6 +167,7 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SentNotificationLog.setChangeListener(() -> runOnUiThread(this::renderSentLog));
+        store.registerChangeListener(storeListener);
         renderCurrentPage();
         promptForMissingPermissionsOnce();
     }
@@ -166,6 +175,7 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onPause() {
         SentNotificationLog.setChangeListener(null);
+        store.unregisterChangeListener(storeListener);
         super.onPause();
     }
 
@@ -254,9 +264,12 @@ public class SettingsActivity extends Activity {
         boolean isPaused = store.isPaused();
         boolean hasListener = isNotificationListenerEnabled();
         boolean hasPolicy = notificationManager != null && notificationManager.isNotificationPolicyAccessGranted();
+        boolean isWaiting = isPaired && !store.isPairingConfirmed();
         String peerName = store.getPeerName();
 
-        if (isPaired && peerName != null && !peerName.isEmpty()) {
+        if (isWaiting) {
+            headerSubtitle.setText(R.string.pairing_waiting_hint);
+        } else if (isPaired && peerName != null && !peerName.isEmpty()) {
             headerSubtitle.setText("Synced with " + peerName);
         } else if (isPaired) {
             headerSubtitle.setText("Synced with Mac");
@@ -280,6 +293,9 @@ public class SettingsActivity extends Activity {
         } else if (isPaused) {
             dotColor = getColor(R.color.pp_warning);
             statusHeadline.setText("Sync paused");
+        } else if (isWaiting) {
+            dotColor = getColor(R.color.pp_warning);
+            statusHeadline.setText(R.string.pairing_waiting);
         } else {
             dotColor = getColor(R.color.pp_success);
             statusHeadline.setText(peerName != null && !peerName.isEmpty() ? peerName : "Paired Mac");
@@ -379,7 +395,9 @@ public class SettingsActivity extends Activity {
         identityCard.addView(nameRow, rowParams);
 
         String peerName = store.getPeerName();
-        String macText = store.isPaired()
+        String macText = store.isPaired() && !store.isPairingConfirmed()
+                ? getString(R.string.pairing_waiting)
+                : store.isPaired()
                 ? ("Paired Mac: " + (peerName != null && !peerName.isEmpty() ? peerName : "Connected Mac"))
                 : "No Mac paired yet.";
         TextView peerInfo = createCaption(macText);

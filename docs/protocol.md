@@ -1,7 +1,9 @@
-# AMS (Android, Mac Sync) Protocol Specification (v1)
+# PingPort Protocol Specification (v1)
 
-One job only: keep Do Not Disturb (DND) identical on one Mac and one Android
-phone over direct TCP on the same Wi-Fi.
+**Private notifications. Unified focus.**
+
+A private, end-to-end encrypted Android-to-macOS notification relay with
+bidirectional Do Not Disturb synchronization over local Wi-Fi.
 
 ## 1. Pairing String
 
@@ -9,16 +11,17 @@ The Mac generates a fresh 32-byte cryptographically random pairing secret and
 prints a QR code and text string in the terminal:
 
 ```text
-ams1:<base64url-secret>:<mac-hostname.local>:<mac-port>
+pingport1:<base64url-secret>:<mac-hostname.local>:<mac-port>
 ```
 
-- Scheme prefix: `ams1:` (exact match required)
+- Primary scheme prefix: `pingport1:` (all new pairings emit `pingport1:`).
+- Legacy backward-compatible prefix accepted on parse: `ams1:`.
 - `<base64url-secret>`: RFC 4648 URL-safe Base64 without `=` padding, decoding
   to exactly 32 bytes.
 - `<mac-hostname.local>`: Bonjour/mDNS hostname or LAN IPv4 address / IPv6 literal.
 - `<mac-port>`: TCP port integer in `1...65535` (default `47820`).
 
-The Mac opens a pairing window for **2 minutes** after `ams pair` runs.
+The Mac opens a pairing window for **2 minutes** after `pingport pair` runs.
 The first valid encrypted message from the phone completes pairing. Expired or
 old codes are rejected silently.
 
@@ -27,7 +30,7 @@ old codes are rejected silently.
 Two directional 256-bit AES keys are derived from the 32-byte pairing secret
 using **HKDF-SHA256** (RFC 5869):
 
-- Salt (UTF-8): `ams-v1`
+- Salt (UTF-8): `ams-v1` (intentionally preserved for v1 wire-level cryptographic compatibility with existing AMS pairings)
 - Mac → Phone key info (UTF-8): `mac-to-phone`
 - Phone → Mac key info (UTF-8): `phone-to-mac`
 - Output length: 32 bytes per key
@@ -104,6 +107,9 @@ Android by a bounded 128-entry `ReplyGuard`.
   2. If `incoming.stateVersion < current.stateVersion`: keep `current`.
   3. If `incoming.stateVersion == current.stateVersion`: **DND on wins**
      (`isDndOn = incoming.isDndOn || current.isDndOn`).
+- Mac ignores matching echo reports while running a Shortcut and for **5 s**
+  after exit; Android applies a **3 s** cooldown after `setInterruptionFilter`.
+  Opposite reports are treated immediately as real user actions.
 - When a peer receives a `"state"` message, it merges the state, applies any
   change locally, and replies with an `"ack"` frame carrying the receiver's
   **current** state (so the sender converges too).
@@ -111,12 +117,8 @@ Android by a bounded 128-entry `ReplyGuard`.
 ## 7. Transport & Discovery
 
 - Direct TCP, one connection handled at a time, read timeout **3 seconds**.
-- Either side dials the other when its state changes or on recovery events
-  (Mac wake, network change, phone service connect, agent start), sends one
-  `"state"` frame, reads one `"ack"` frame, and closes. No connection is held
-  open.
 - Default ports: Mac `47820`, Phone `47821` (configurable).
-- Bonjour/NSD service type: `_ams._tcp` with no pair identifier, secret, or
+- Bonjour/NSD service type: `_pingport._tcp` with no pair identifier, secret, or
   sensitive TXT records.
 - Anything failing length, authentication, version, sender, JSON, or counter
   checks: close silently, change nothing.
@@ -125,6 +127,6 @@ Android by a bounded 128-entry `ReplyGuard`.
 ## 8. Shared Test Vectors
 
 `testdata/protocol_vectors.json` contains fixed inputs (pairing secret, derived
-keys, nonce, plaintext JSON, exact wire bytes) verified by both the Swift
-(`mac/Tests/AMSProtocolTests`) and Java (`android/app/src/test/...`) test
-suites.
+keys, nonce, plaintext JSON, exact wire bytes, plus `pingport1:` and legacy
+`ams1:` pairing strings) verified by both Swift
+(`mac/Tests/PingPortProtocolTests`) and Java (`android/app/src/test/...`).

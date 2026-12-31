@@ -10,32 +10,32 @@ Status values: `PASS` (verified with real output), `FAIL`, `PENDING OWNER TEST`.
 | Check | Status | Evidence / Notes |
 |---|---|---|
 | `sw_vers` shows 26 or newer | PASS | `ProductName: macOS`, `ProductVersion: 27.3.1`, `BuildVersion: 26C91` (Swift `6.4.4`, `arm64-apple-macosx27.3.0`) |
-| Shortcuts `AMS On` and `AMS Off` created (one Set Focus action each) and `shortcuts run` works from Terminal | PENDING OWNER TEST | Not modified automatically to avoid touching local machine |
+| Shortcuts `PingPort On` and `PingPort Off` created (one Set Focus action each) and `shortcuts run` works from Terminal | PENDING OWNER TEST | Not modified automatically to avoid touching local machine |
 | Two Focus automations (Do Not Disturb turned on / off) run a shell script appending to a log, set to run without asking | PENDING OWNER TEST | Requires Shortcuts UI setup by owner |
 | Log records: Control Center toggle, scheduled Focus, "for 1 hour" expiry, and a `shortcuts run` change | PENDING OWNER TEST | Verify all four triggers appear in the log |
 
 ### Owner steps (Mac)
 
 1. In Shortcuts.app, create:
-   - `AMS On` with a single **Set Focus** action: Turn **Do Not Disturb** **On**.
-   - `AMS Off` with a single **Set Focus** action: Turn **Do Not Disturb** **Off**.
+   - `PingPort On` with a single **Set Focus** action: Turn **Do Not Disturb** **On**.
+   - `PingPort Off` with a single **Set Focus** action: Turn **Do Not Disturb** **Off**.
 2. In Shortcuts.app → Settings → Advanced, allow running scripts if prompted.
 3. Create two Personal/Focus Automations:
    - When **Do Not Disturb** is turned **On** → Run Shell Script:
-     `printf '%s on\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$HOME/.local/share/ams/gate.log"`
+     `printf '%s on\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$HOME/.local/share/pingport/gate.log"`
    - When **Do Not Disturb** is turned **Off** → Run Shell Script:
-     `printf '%s off\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$HOME/.local/share/ams/gate.log"`
+     `printf '%s off\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$HOME/.local/share/pingport/gate.log"`
    - Set both to **Run Immediately** (without asking).
 4. Test from Terminal:
    ```sh
-   mkdir -p "$HOME/.local/share/ams"
-   shortcuts run "AMS On"
-   shortcuts run "AMS Off"
-   cat "$HOME/.local/share/ams/gate.log"
+   mkdir -p "$HOME/.local/share/pingport"
+   shortcuts run "PingPort On"
+   shortcuts run "PingPort Off"
+   cat "$HOME/.local/share/pingport/gate.log"
    ```
 5. Toggle DND from Control Center, a short scheduled Focus, and a timed Focus, and check `gate.log` records every transition.
 
-## Phone (`com.android.ams.gate`, `targetSdk 34`)
+## Phone (`com.shovon05.pingport.gate`, `targetSdk 34`)
 
 Source code lives in `gate-android/`.
 
@@ -45,19 +45,19 @@ Source code lives in `gate-android/`.
 | Turn DND on from HyperOS tile; app turns it off with `setInterruptionFilter(INTERRUPTION_FILTER_ALL)`. Repeat for scheduled and timed DND | PENDING OWNER TEST | Test button provided in `GateMainActivity` |
 | Confirm HyperOS tile really is Android DND: `adb shell settings get global zen_mode` changes with it | PENDING OWNER TEST | Run before/after tapping HyperOS tile |
 | Fallback only if above fails: `su -c "cmd notification set_dnd off"` | PENDING OWNER TEST | Not used unless `setInterruptionFilter` fails |
-| Listener still reports after removing app from Recents, after reboot, and after 30 min screen off | PENDING OWNER TEST | Check `adb logcat -s AMSGate` |
+| Listener still reports after removing app from Recents, after reboot, and after 30 min screen off | PENDING OWNER TEST | Check `adb logcat -s PingPortGate` |
 
 ### Owner steps (Phone)
 
 1. Build and install `gate-android/` (requires Android SDK 34 + JDK 17 or 21).
-2. Enable notification access for **AMS Gate**.
+2. Enable notification access for **PingPort Gate**.
 3. Run:
    ```sh
    adb logcat -c
    adb shell settings get global zen_mode
    # Turn DND on from HyperOS tile
    adb shell settings get global zen_mode
-   adb logcat -d -s AMSGate
+   adb logcat -d -s PingPortGate
    ```
-4. Tap **Turn DND Off (API)** inside `AMS Gate` and confirm DND turns off. Repeat for scheduled and timed DND.
+4. Tap **Turn DND Off (API)** inside `PingPort Gate` and confirm DND turns off. Repeat for scheduled and timed DND.
 5. Swipe app from Recents, toggle DND, check logcat. Reboot, toggle DND, check logcat. Leave screen off 30 min, toggle DND, check logcat.

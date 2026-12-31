@@ -1,4 +1,4 @@
 # Keep protocol classes safe under R8 if needed
--keep class com.android.ams.AMSListenerService { *; }
--keep class com.android.ams.SyncPauseTileService { *; }
--keep class com.android.ams.SettingsActivity { *; }
+-keep class com.shovon05.pingport.PingPortListenerService { *; }
+-keep class com.shovon05.pingport.SyncPauseTileService { *; }
+-keep class com.shovon05.pingport.SettingsActivity { *; }

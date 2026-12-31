@@ -24,18 +24,22 @@ jobs:
         run: |
           swift build -c release --arch arm64
           mkdir -p ../dist
-          cp .build/arm64-apple-macosx/release/ams ../dist/ams-darwin-arm64
-          codesign --force --sign - ../dist/ams-darwin-arm64
+          cp .build/arm64-apple-macosx/release/pingport ../dist/pingport-darwin-arm64
+          codesign --force --sign - ../dist/pingport-darwin-arm64
+          cp Resources/PingPort.icns ../dist/PingPort.icns
           cd ../dist
-          shasum -a 256 ams-darwin-arm64 > ams-darwin-arm64.sha256
+          shasum -a 256 pingport-darwin-arm64 > pingport-darwin-arm64.sha256
+          shasum -a 256 PingPort.icns > PingPort.icns.sha256
 
       - name: Upload Mac release asset
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
         with:
           name: mac-release
           path: |
-            dist/ams-darwin-arm64
-            dist/ams-darwin-arm64.sha256
+            dist/pingport-darwin-arm64
+            dist/pingport-darwin-arm64.sha256
+            dist/PingPort.icns
+            dist/PingPort.icns.sha256
 
   build-android:
     runs-on: ubuntu-latest
@@ -78,9 +82,9 @@ jobs:
         run: |
           gradle --no-daemon assembleRelease
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk ../dist/ams-android.apk
+          cp app/build/outputs/apk/release/app-release.apk ../dist/pingport-android.apk
           cd ../dist
-          sha256sum ams-android.apk > ams-android.apk.sha256
+          sha256sum pingport-android.apk > pingport-android.apk.sha256
 
       - name: Remove temporary keystore
         if: always()
@@ -91,8 +95,8 @@ jobs:
         with:
           name: android-release
           path: |
-            dist/ams-android.apk
-            dist/ams-android.apk.sha256
+            dist/pingport-android.apk
+            dist/pingport-android.apk.sha256
 
   publish-release:
     needs: [build-mac, build-android]
@@ -118,9 +122,11 @@ jobs:
         run: |
           gh release create "${TAG}" \
             --repo "${REPO}" \
-            --title "AMS (Android, Mac Sync) ${TAG}" \
+            --title "PingPort ${TAG}" \
             --generate-notes \
-            release-assets/ams-darwin-arm64 \
-            release-assets/ams-darwin-arm64.sha256 \
-            release-assets/ams-android.apk \
-            release-assets/ams-android.apk.sha256
+            release-assets/pingport-darwin-arm64 \
+            release-assets/pingport-darwin-arm64.sha256 \
+            release-assets/PingPort.icns \
+            release-assets/PingPort.icns.sha256 \
+            release-assets/pingport-android.apk \
+            release-assets/pingport-android.apk.sha256

@@ -5,7 +5,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="AMS Gate"
+        android:label="PingPort Gate"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
@@ -21,7 +21,7 @@
         <service
             android:name=".GateNotificationListenerService"
             android:exported="true"
-            android:label="AMS Gate Listener"
+            android:label="PingPort Gate Listener"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

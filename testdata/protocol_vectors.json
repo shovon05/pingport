@@ -1,7 +1,8 @@
 {
-  "description": "Shared deterministic protocol vectors for AMS (Android, Mac Sync) v1 (docs/protocol.md)",
+  "description": "Shared deterministic protocol vectors for PingPort v1 (docs/protocol.md; HKDF salt remains ams-v1 for v1 wire compatibility)",
   "pairingSecretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-  "pairingString": "ams1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8:macbook.local:47820",
+  "pairingString": "pingport1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8:macbook.local:47820",
+  "legacyPairingString": "ams1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8:macbook.local:47820",
   "macToPhoneKeyHex": "88f5a88008a069fc01b85f56945611117a4007d43fcdb2c9eb99f122fc21f37f",
   "phoneToMacKeyHex": "90afee2dbdb108cd652124b8d54033a4eba206b79eba24b9665c4a220348f1bb",
   "vectors": [

@@ -3,7 +3,7 @@
 Status: `PENDING OWNER TEST` (no numbers recorded yet; run for 24 h of normal use
 before filling in this table).
 
-## Mac (`ams`)
+## Mac (`pingport`)
 
 | Metric | Value | Command |
 |---|---|---|
@@ -11,10 +11,10 @@ before filling in this table).
 | Cumulative CPU time | PENDING | same as above |
 | Activity Monitor Energy Impact | PENDING | Activity Monitor → Energy tab |
 
-## Phone (`com.android.ams`)
+## Phone (`com.shovon05.pingport`)
 
 | Metric | Value | Command |
 |---|---|---|
-| Wake locks | PENDING | `adb shell dumpsys batterystats com.android.ams` |
-| Periodic wakeups / alarms | PENDING | `adb shell dumpsys alarm \| grep com.android.ams` |
-| Estimated power / CPU time | PENDING | `adb shell dumpsys batterystats com.android.ams` |
+| Wake locks | PENDING | `adb shell dumpsys batterystats com.shovon05.pingport` |
+| Periodic wakeups / alarms | PENDING | `adb shell dumpsys alarm \| grep com.shovon05.pingport` |
+| Estimated power / CPU time | PENDING | `adb shell dumpsys batterystats com.shovon05.pingport` |

@@ -15,6 +15,8 @@ struct PersistedAgentState: Codable, Sendable {
     var lastSyncResult: String?
     var deviceName: String?
     var peerName: String?
+    var notificationsEnabled: Bool?
+    var dndSyncEnabled: Bool?
 
     static func defaultMacName() -> String {
         let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -35,8 +37,18 @@ struct PersistedAgentState: Codable, Sendable {
             lastSyncIso: nil,
             lastSyncResult: nil,
             deviceName: defaultMacName(),
-            peerName: nil
+            peerName: nil,
+            notificationsEnabled: true,
+            dndSyncEnabled: true
         )
+    }
+
+    var isNotificationsEnabled: Bool {
+        notificationsEnabled ?? true
+    }
+
+    var isDndSyncEnabled: Bool {
+        dndSyncEnabled ?? true
     }
 
     var effectiveDeviceName: String {

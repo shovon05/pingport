@@ -70,6 +70,49 @@ public class NotificationSupportTest {
         assertEquals(
                 info,
                 FrameCodec.decode(infoFrame, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey(), 3L));
+
+        ProtocolMessage rich = ProtocolMessage.notificationPosted(
+                6L,
+                "0|com.example.chat|99",
+                "Chat",
+                "Bob",
+                "Your verification code is 482910",
+                true,
+                1700000000000L,
+                "AAAA",
+                "BBBB",
+                "CCCC",
+                java.util.Collections.singletonList(new ProtocolMessage.NotificationActionInfo(1, "Mark read")),
+                java.util.Arrays.asList("Thanks!", "On my way"),
+                new ProtocolMessage.NotificationLiveInfo("progress", 40, 100, false, null));
+        byte[] richFrame = FrameCodec.encode(rich, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
+        assertEquals(
+                rich,
+                FrameCodec.decode(richFrame, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey(), 5L));
+
+        ProtocolMessage action = ProtocolMessage.notificationAction(
+                7L, "0|com.example.chat|99", 1, "act-1");
+        byte[] actionFrame = FrameCodec.encode(action, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey());
+        assertEquals(
+                action,
+                FrameCodec.decode(actionFrame, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), 4L));
+
+        ProtocolMessage active = ProtocolMessage.notificationActive(
+                8L, java.util.Arrays.asList("a", "b"));
+        byte[] activeFrame = FrameCodec.encode(active, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey());
+        assertEquals(
+                active,
+                FrameCodec.decode(activeFrame, ProtocolKeys.SENDER_PHONE, keys.getPhoneToMacKey(), 6L));
+    }
+
+    @Test
+    public void oneTimeCodeDetectsOtpAndSkipsCurrencyOrTimes() {
+        assertEquals("482910", OneTimeCode.detect("Bank", "Your OTP code is 482910"));
+        assertEquals("123456", OneTimeCode.detect("Google", "G-123456 is your verification code"));
+        assertEquals("123456", OneTimeCode.detect("Login", "Use 123-456 to sign in"));
+        assertEquals(null, OneTimeCode.detect("Security", "Paid $1200 for subscription"));
+        assertEquals(null, OneTimeCode.detect("Confirm", "Meeting at 1030 AM"));
+        assertEquals(null, OneTimeCode.detect("Order", "Order #123456 shipped"));
     }
 
     @Test

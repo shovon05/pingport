@@ -12,4 +12,11 @@ Selected design patterns and ideas were adapted from vmd1/gossip
 (https://github.com/vmd1/gossip, licensed under the Apache License, Version 2.0):
 - Post-Shortcut echo settle window (5 s) and Android DND cooldown (3 s)
 - Android -> Mac notification mirroring with RemoteInput reply action selection
-- Bounded duplicate-reply guard (attemptId deduplication)
+- Bounded duplicate-reply and duplicate-action guard (attemptId deduplication)
+- Rich notification payloads (app icon, avatar, picture, actions, smart replies, live progress/timer/call)
+- One-time login code detection (OneTimeCode) with Copy code action (never auto-pasted)
+- Active notification snapshot reconciliation (NotificationMirrorBook)
+- Per-app forwarded notification filtering (NotificationForwardSettings)
+- Per-device feature toggles for Notifications and Do Not Disturb (FeatureSettings)
+- macOS URL scheme reporting (pingport://dnd?state=on|off) and DND setup guide
+- Android battery optimization health checks (BackgroundHealth) and test notification flow

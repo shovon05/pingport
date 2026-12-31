@@ -9,14 +9,17 @@
     <string name="section_device">Device Identity</string>
     <string name="hint_device_name">Phone name (e.g. POCO F6)</string>
     <string name="button_save">Save</string>
-    <string name="section_permissions">Permissions &amp; Display</string>
-    <string name="section_pairing">Pair with Mac</string>
+    <string name="section_permissions">Permissions &amp; Battery</string>
+    <string name="section_pairing">Devices &amp; Pairing</string>
     <string name="section_sent_log">Sent to Mac</string>
     <string name="section_sent_log_hint">In-memory only · titles only · cleared on restart</string>
     <string name="sent_log_empty">No notifications relayed yet this session.</string>
     <string name="button_clear_log">Clear</string>
     <string name="button_grant_listener">Notification access</string>
     <string name="button_grant_dnd">Do Not Disturb access</string>
+    <string name="button_grant_post_notif">Allow test notifications</string>
+    <string name="button_open_battery">Open battery settings</string>
+    <string name="button_send_test">Send Test Notification</string>
     <string name="button_scan_qr">Scan QR code from Mac</string>
     <string name="button_paste_clipboard">Paste code</string>
     <string name="button_paste_pair">Pair</string>
@@ -24,5 +27,10 @@
     <string name="button_pause">Pause sync</string>
     <string name="button_resume">Resume sync</string>
     <string name="button_unpair">Unpair</string>
+    <string name="button_allow_all">Allow all</string>
     <string name="switch_app_drawer">Show in app drawer</string>
+    <string name="switch_notifications_sync">Notification mirroring</string>
+    <string name="switch_dnd_sync">Do Not Disturb sync</string>
+    <string name="hint_search_apps">Search apps</string>
+    <string name="version_label">PingPort 1.2.0 (arm64-v8a · POCO F6)</string>
 </resources>

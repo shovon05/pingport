@@ -74,13 +74,26 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.shovon05.pingport.dnd</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>pingport</string>
+            </array>
+        </dict>
+    </array>
     <key>LSUIElement</key>
     <true/>
     <key>NSUserNotificationAlertStyle</key>
     <string>banner</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright 2026 shovon05. Apache-2.0 License.</string>
 </dict>
 </plist>
 EOF

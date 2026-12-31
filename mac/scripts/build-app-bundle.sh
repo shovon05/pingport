@@ -33,9 +33,20 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.shovon05.pingport.dnd</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>pingport</string>
+            </array>
+        </dict>
+    </array>
     <key>LSUIElement</key>
     <true/>
     <key>NSUserNotificationAlertStyle</key>
@@ -46,6 +57,6 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-# Ad-hoc sign the bundle so UserNotifications and Keychain see a consistent identity.
+# Ad-hoc sign the bundle so UserNotifications, URL scheme, and Keychain see a consistent identity.
 codesign --force --deep --sign - "${OUTPUT_APP}"
 echo "Built ${OUTPUT_APP}"

@@ -88,9 +88,9 @@ jobs:
         run: |
           gradle --no-daemon assembleRelease
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk ../dist/pingport-android.apk
+          cp app/build/outputs/apk/release/app-release.apk ../dist/pingport-android-arm64-v8a.apk
           cd ../dist
-          sha256sum pingport-android.apk > pingport-android.apk.sha256
+          sha256sum pingport-android-arm64-v8a.apk > pingport-android-arm64-v8a.apk.sha256
 
       - name: Remove temporary keystore
         if: always()
@@ -101,8 +101,8 @@ jobs:
         with:
           name: android-release
           path: |
-            dist/pingport-android.apk
-            dist/pingport-android.apk.sha256
+            dist/pingport-android-arm64-v8a.apk
+            dist/pingport-android-arm64-v8a.apk.sha256
 
   publish-release:
     needs: [build-mac, build-android]
@@ -136,5 +136,5 @@ jobs:
             release-assets/pingport-darwin-arm64.sha256 \
             release-assets/PingPort.icns \
             release-assets/PingPort.icns.sha256 \
-            release-assets/pingport-android.apk \
-            release-assets/pingport-android.apk.sha256
+            release-assets/pingport-android-arm64-v8a.apk \
+            release-assets/pingport-android-arm64-v8a.apk.sha256

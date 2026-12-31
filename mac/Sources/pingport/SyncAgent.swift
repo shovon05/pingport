@@ -2,9 +2,10 @@ import AppKit
 import Foundation
 import PingPortProtocol
 
-/// Coordinates TCP transport, Bonjour, Unix control socket, Shortcuts runner, Keychain,
-/// native menu bar item, Setup/Pairing SwiftUI window, and pairing window.
-final class SyncAgent: @unchecked Sendable {
+/// Coordinates TCP transport, Bonjour (advertiser + on-demand resolver), Unix control socket,
+/// `pingport://dnd?state=on|off` URL scheme, Shortcuts runner, Keychain, native menu bar item,
+/// tabbed Setup/Settings SwiftUI window, and rich notification mirroring.
+final class SyncAgent: NSObject, @unchecked Sendable {
     private let stateStore = AgentStateStore()
     private let shortcutRunner = ShortcutRunner()
     private let bonjourAdvertiser = BonjourAdvertiser()
@@ -20,6 +21,7 @@ final class SyncAgent: @unchecked Sendable {
     private var pendingPairingExpiresAt: Date?
     private let statsLock = NSLock()
     private var relayedNotificationCount: Int = 0
+    private var notificationsDenied: Bool = false
 
     @MainActor
     func runForever(openWindowOnStart: Bool = false) throws {
@@ -28,9 +30,20 @@ final class SyncAgent: @unchecked Sendable {
         LegacyMigration.migrateKeychainSecretIfNeeded()
         let initialState = stateStore.snapshot()
 
+        // Register URL event handler BEFORE app.run() so cold-launched pingport://dnd URLs work.
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleGetUrlEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
+
         let mirrorManager = NotificationMirrorManager(
             onReply: { [weak self] notificationId, replyText in
                 self?.sendNotificationReply(notificationId: notificationId, replyText: replyText)
+            },
+            onAction: { [weak self] notificationId, actionIndex in
+                self?.sendNotificationAction(notificationId: notificationId, actionIndex: actionIndex)
             },
             onDismiss: { [weak self] notificationId in
                 self?.sendNotificationDismiss(notificationId: notificationId)
@@ -55,6 +68,7 @@ final class SyncAgent: @unchecked Sendable {
 
         let monitor = SystemEventMonitor { [weak self] reason in
             AgentPaths.appendLog("recovery event: \(reason)")
+            self?.notificationMirrorManager?.reconcileDismissedNotifications()
             self?.sendCurrentStateToPeer(reason: reason)
         }
         monitor.start()
@@ -65,16 +79,21 @@ final class SyncAgent: @unchecked Sendable {
 
         let windowController = SetupWindowController()
         windowController.viewModel.onRefreshRequested = { [weak self] in
+            self?.notificationMirrorManager?.reconcileDismissedNotifications()
             self?.refreshSetupWindow()
         }
         windowController.viewModel.onSaveDeviceName = { [weak self] newName in
             self?.updateDeviceName(newName)
+        }
+        windowController.viewModel.onSetFeatureEnabled = { [weak self] feature, enabled in
+            self?.setFeatureEnabled(feature, enabled: enabled)
         }
         windowController.viewModel.onRequestNotifications = { [weak self] in
             guard let agent = self else { return }
             agent.notificationMirrorManager?.requestAuthorizationIfNeeded { _ in
                 Task { @MainActor in
                     agent.refreshSetupWindow()
+                    agent.refreshMenuBar()
                 }
             }
         }
@@ -106,12 +125,28 @@ final class SyncAgent: @unchecked Sendable {
             isPausedProvider: { [weak self] in
                 self?.stateStore.snapshot().isPaused ?? false
             },
+            notificationsDeniedProvider: { [weak self] in
+                guard let self else { return false }
+                self.statsLock.lock()
+                defer { self.statsLock.unlock() }
+                return self.notificationsDenied
+            },
+            onMenuWillOpen: { [weak self] in
+                self?.notificationMirrorManager?.reconcileDismissedNotifications()
+                self?.refreshNotificationAuthorizationFlag()
+            },
             onOpenWindow: { [weak self] in
-                self?.setupWindowController?.show(generateQrIfUnpaired: true)
+                self?.setupWindowController?.show(tab: .status, generateQrIfUnpaired: true)
+            },
+            onOpenDndSetup: { [weak self] in
+                self?.setupWindowController?.show(tab: .dnd, generateQrIfUnpaired: false)
             },
             onShowPairingQr: { [weak self] in
-                self?.setupWindowController?.show(generateQrIfUnpaired: false)
+                self?.setupWindowController?.show(tab: .pairing, generateQrIfUnpaired: false)
                 self?.setupWindowController?.viewModel.generateNewQr()
+            },
+            onOpenNotificationSettings: { [weak self] in
+                self?.setupWindowController?.viewModel.openNotificationSettings()
             },
             onTogglePause: { [weak self] in
                 guard let self else { return }
@@ -128,16 +163,64 @@ final class SyncAgent: @unchecked Sendable {
         controller.setEnabled(initialState.isMenuBarEnabled)
         menuBarController = controller
 
+        refreshNotificationAuthorizationFlag()
         AgentPaths.appendLog("agent started on port \(initialState.listenPort) bundled=\(mirrorManager.isBundled)")
         sendCurrentStateToPeer(reason: "agent-start")
 
         let isPaired = KeychainSecretStore.loadSecret() != nil
         if openWindowOnStart || !isPaired {
             refreshSetupWindow()
-            windowController.show(generateQrIfUnpaired: !isPaired)
+            windowController.show(tab: isPaired ? .status : .pairing, generateQrIfUnpaired: !isPaired)
         }
 
         app.run()
+    }
+
+    @objc private func handleGetUrlEvent(_ event: NSAppleEventDescriptor, withReplyEvent replyEvent: NSAppleEventDescriptor) {
+        guard let urlString = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let url = URL(string: urlString),
+              url.scheme?.lowercased() == "pingport",
+              url.host?.lowercased() == "dnd",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let stateValue = components.queryItems?.first(where: { $0.name == "state" })?.value?.lowercased(),
+              (stateValue == "on" || stateValue == "off") else {
+            return
+        }
+        AgentPaths.appendLog("url report: pingport://dnd?state=\(stateValue)")
+        _ = handleControlCommand("report \(stateValue)")
+    }
+
+    private func setFeatureEnabled(_ feature: SyncFeature, enabled: Bool) {
+        try? stateStore.update { state in
+            switch feature {
+            case .notifications: state.notificationsEnabled = enabled
+            case .dnd: state.dndSyncEnabled = enabled
+            }
+        }
+        AgentPaths.appendLog("feature \(feature.rawValue) enabled=\(enabled)")
+        if feature == .dnd && enabled {
+            sendCurrentStateToPeer(reason: "dnd-enabled")
+        }
+        refreshMenuBar()
+    }
+
+    private func refreshNotificationAuthorizationFlag() {
+        notificationMirrorManager?.checkAuthorizationStatus { [weak self] status in
+            guard let self else { return }
+            let denied = (status == .denied)
+            let allowed = (status == .authorized || status == .provisional)
+            self.statsLock.lock()
+            let changed = (self.notificationsDenied != denied)
+            self.notificationsDenied = denied
+            self.statsLock.unlock()
+            Task { @MainActor [weak self] in
+                self?.setupWindowController?.viewModel.notificationsAllowed = allowed
+                self?.setupWindowController?.viewModel.notificationStatusKnown = true
+                if changed {
+                    self?.menuBarController?.refresh()
+                }
+            }
+        }
     }
 
     @MainActor
@@ -151,9 +234,12 @@ final class SyncAgent: @unchecked Sendable {
         setupWindowController?.viewModel.applySnapshot(
             deviceName: state.effectiveDeviceName,
             peerName: state.peerName,
+            peerHost: state.peerHost,
             isPaired: isPaired,
             isPaused: state.isPaused,
             isDndOn: state.isDndOn,
+            notificationsEnabled: state.isNotificationsEnabled,
+            dndSyncEnabled: state.isDndSyncEnabled,
             lastSyncText: state.lastSyncIso ?? "Never",
             relayedCount: relayed,
             isBundled: notificationMirrorManager?.isBundled ?? false
@@ -162,13 +248,7 @@ final class SyncAgent: @unchecked Sendable {
         let shortcuts = ShortcutRunner.shortcutStatus()
         setupWindowController?.viewModel.hasShortcutOn = shortcuts.hasOn
         setupWindowController?.viewModel.hasShortcutOff = shortcuts.hasOff
-
-        notificationMirrorManager?.checkAuthorizationStatus { [weak self] status in
-            let allowed = (status == .authorized || status == .provisional)
-            Task { @MainActor [weak self] in
-                self?.setupWindowController?.viewModel.notificationsAllowed = allowed
-            }
-        }
+        refreshNotificationAuthorizationFlag()
     }
 
     private func updateDeviceName(_ rawName: String) {
@@ -206,7 +286,7 @@ final class SyncAgent: @unchecked Sendable {
         case "open":
             Task { @MainActor [weak self] in
                 self?.refreshSetupWindow()
-                self?.setupWindowController?.show(generateQrIfUnpaired: true)
+                self?.setupWindowController?.show(tab: .status, generateQrIfUnpaired: true)
             }
             return "ok"
 
@@ -215,6 +295,9 @@ final class SyncAgent: @unchecked Sendable {
                 return "error: expected report on|off"
             }
             let reportedIsDndOn = parts[1] == "on"
+            if !stateStore.snapshot().isDndSyncEnabled {
+                return "ok: dnd sync disabled"
+            }
             if shortcutRunner.echoFilter.shouldIgnoreReport(reportedIsDndOn: reportedIsDndOn) {
                 AgentPaths.appendLog("ignored echo report: \(parts[1])")
                 return "ok: echo ignored"
@@ -359,6 +442,7 @@ final class SyncAgent: @unchecked Sendable {
             Task { @MainActor [weak self] in
                 self?.setupWindowController?.viewModel.pairingQrImage = nil
                 self?.setupWindowController?.viewModel.pairingString = nil
+                self?.setupWindowController?.viewModel.selectedTab = .status
                 self?.setupWindowController?.viewModel.statusNotice = "Paired successfully!"
                 self?.refreshSetupWindow()
             }
@@ -397,21 +481,16 @@ final class SyncAgent: @unchecked Sendable {
                     state.lastAcceptedCounter = message.messageCounter
                     if !remoteIp.isEmpty { state.peerHost = remoteIp }
                     state.outgoingCounter += 1
-                    return (state.outgoingCounter, state.syncState, state.isPaused)
+                    return (state.outgoingCounter, state.syncState, !state.isPaused && state.isNotificationsEnabled)
                 }
                 responseCounter = result.0
                 responseState = result.1
-                if !result.2, let notificationId = message.notificationId {
+                if result.2 {
                     statsLock.lock()
                     relayedNotificationCount += 1
                     statsLock.unlock()
-                    notificationMirrorManager?.showNotification(
-                        notificationId: notificationId,
-                        appName: message.appName ?? "",
-                        title: message.title ?? "",
-                        text: message.text ?? "",
-                        hasReplyAction: message.hasReplyAction ?? false
-                    )
+                    notificationMirrorManager?.reconcileDismissedNotifications()
+                    notificationMirrorManager?.showNotification(message: message)
                 }
                 shouldApplyDnd = nil
                 refreshMenuBar()
@@ -431,7 +510,26 @@ final class SyncAgent: @unchecked Sendable {
                 responseCounter = result.0
                 responseState = result.1
                 if let notificationId = message.notificationId {
-                    notificationMirrorManager?.removeNotification(notificationId: notificationId)
+                    notificationMirrorManager?.removeNotification(notificationId: notificationId, timestamp: message.timestamp)
+                }
+                shouldApplyDnd = nil
+            } catch {
+                return nil
+            }
+
+        case .notificationActive:
+            do {
+                let result = try stateStore.update { state -> (Int64, SyncState, Bool) in
+                    if completedNewPairing { state.outgoingCounter = 0 }
+                    state.lastAcceptedCounter = message.messageCounter
+                    if !remoteIp.isEmpty { state.peerHost = remoteIp }
+                    state.outgoingCounter += 1
+                    return (state.outgoingCounter, state.syncState, !state.isPaused && state.isNotificationsEnabled)
+                }
+                responseCounter = result.0
+                responseState = result.1
+                if result.2, let ids = message.activeIds {
+                    notificationMirrorManager?.applyActiveSnapshot(ids: ids)
                 }
                 shouldApplyDnd = nil
             } catch {
@@ -444,16 +542,17 @@ final class SyncAgent: @unchecked Sendable {
                     if completedNewPairing { state.outgoingCounter = 0 }
                     state.lastAcceptedCounter = message.messageCounter
                     if !remoteIp.isEmpty { state.peerHost = remoteIp }
+                    let activeDnd = !state.isPaused && state.isDndSyncEnabled
                     let merge = StateMerger.merge(
                         current: state.syncState,
                         incoming: SyncState(isDndOn: message.isDndOn, stateVersion: message.stateVersion)
                     )
                     let applyTarget: Bool?
-                    if !state.isPaused && merge.didChangeLocalState {
+                    if activeDnd && merge.didChangeLocalState {
                         state.isDndOn = merge.state.isDndOn
                         state.stateVersion = merge.state.stateVersion
                         applyTarget = merge.state.isDndOn
-                    } else if !state.isPaused {
+                    } else if activeDnd {
                         state.stateVersion = merge.state.stateVersion
                         applyTarget = nil
                     } else {
@@ -471,7 +570,7 @@ final class SyncAgent: @unchecked Sendable {
                 return nil
             }
 
-        case .notificationReply, .notificationDismiss:
+        case .notificationReply, .notificationAction, .notificationDismiss:
             return nil
         }
 
@@ -503,6 +602,7 @@ final class SyncAgent: @unchecked Sendable {
     }
 
     private func sendNotificationReply(notificationId: String, replyText: String) {
+        guard stateStore.snapshot().isNotificationsEnabled else { return }
         sendFrameAsync { counter in
             try ProtocolMessage.notificationReply(
                 messageCounter: counter,
@@ -513,13 +613,41 @@ final class SyncAgent: @unchecked Sendable {
         }
     }
 
+    private func sendNotificationAction(notificationId: String, actionIndex: Int) {
+        guard stateStore.snapshot().isNotificationsEnabled else { return }
+        sendFrameAsync { counter in
+            try ProtocolMessage.notificationAction(
+                messageCounter: counter,
+                notificationId: notificationId,
+                actionIndex: actionIndex,
+                attemptId: UUID().uuidString
+            )
+        }
+    }
+
     private func sendNotificationDismiss(notificationId: String) {
+        guard stateStore.snapshot().isNotificationsEnabled else { return }
         sendFrameAsync { counter in
             try ProtocolMessage.notificationDismiss(
                 messageCounter: counter,
                 notificationId: notificationId
             )
         }
+    }
+
+    private func exchangeWithBonjourFallback(host: String, port: UInt16, frame: Data) -> Data? {
+        if let ack = TcpSyncClient.exchange(host: host, port: port, outgoingFrame: frame) {
+            return ack
+        }
+        // On-demand single Bonjour lookup if saved host failed (e.g., DHCP IP change or link-local IPv6).
+        guard let resolved = BonjourPeerResolver.resolveOnce() else {
+            return nil
+        }
+        try? stateStore.update {
+            $0.peerHost = resolved.host
+            $0.peerPort = resolved.port
+        }
+        return TcpSyncClient.exchange(host: resolved.host, port: resolved.port, outgoingFrame: frame)
     }
 
     private func sendFrameAsync(_ builder: @escaping @Sendable (Int64) throws -> ProtocolMessage) {
@@ -542,10 +670,10 @@ final class SyncAgent: @unchecked Sendable {
                 sender: ProtocolConstants.senderMac,
                 key: keys.macToPhoneSymmetricKey
             ),
-            let ackFrame = TcpSyncClient.exchange(
+            let ackFrame = self.exchangeWithBonjourFallback(
                 host: peerHost,
                 port: snapshot.peerPort,
-                outgoingFrame: frame
+                frame: frame
             ) else {
                 return
             }
@@ -567,6 +695,7 @@ final class SyncAgent: @unchecked Sendable {
             guard let self else { return }
             let snapshot = self.stateStore.snapshot()
             guard !snapshot.isPaused,
+                  snapshot.isDndSyncEnabled,
                   let peerHost = snapshot.peerHost, !peerHost.isEmpty,
                   let secret = KeychainSecretStore.loadSecret(),
                   let keys = try? ProtocolKeys(pairingSecret: secret) else {
@@ -594,10 +723,10 @@ final class SyncAgent: @unchecked Sendable {
                 return
             }
 
-            guard let ackFrame = TcpSyncClient.exchange(
+            guard let ackFrame = self.exchangeWithBonjourFallback(
                 host: peerHost,
                 port: snapshot.peerPort,
-                outgoingFrame: frame
+                frame: frame
             ) else {
                 AgentPaths.appendLog("send failed (\(reason)) to peer")
                 try? self.stateStore.update { $0.lastSyncResult = "send failed (\(reason))" }
@@ -643,6 +772,7 @@ final class SyncAgent: @unchecked Sendable {
         if !paired { return "Not paired — click Open PingPort" }
         if state.isPaused { return "Sync paused" }
         let peer = state.peerName ?? "phone"
+        if !state.isDndSyncEnabled { return "\(peer) · Notifications only" }
         return state.isDndOn ? "\(peer) · DND On (last known)" : "\(peer) · DND Off (last known)"
     }
 
@@ -659,9 +789,12 @@ final class SyncAgent: @unchecked Sendable {
         let state = stateStore.snapshot()
         let isPaired = KeychainSecretStore.loadSecret() != nil
         return [
+            "Version: 1.2.0 (arm64)",
             "Device name: \(state.effectiveDeviceName)",
             "Paired: \(isPaired ? "yes (\(state.peerName ?? "Android phone"))" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",
+            "Notifications sync: \(state.isNotificationsEnabled ? "on" : "off")",
+            "DND sync: \(state.isDndSyncEnabled ? "on" : "off")",
             "Menu bar icon: \(state.isMenuBarEnabled ? "on" : "off")",
             "Listen port: \(state.listenPort)",
             "Last known DND: \(state.isDndOn ? "on" : "off") (v\(state.stateVersion))",

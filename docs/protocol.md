@@ -37,10 +37,11 @@ using **HKDF-SHA256** (RFC 5869):
 
 ## 3. Binary Frame Layout
 
-Maximum total wire frame size: **4096 bytes** (including the 2-byte length
-prefix). DND `state`/`ack` frames are typically under 120 bytes; the 4 KB cap
-accommodates Android → Mac notification mirroring and inline reply payloads
-while rejecting oversized headers before allocating memory.
+Maximum total wire frame size: **65502 bytes** (including the 2-byte length
+prefix). DND `state`/`ack` frames are typically under 120 bytes; the 64 KB cap
+accommodates rich Android → Mac notification mirroring (cached launcher icon,
+avatar, bounded picture JPEG, action buttons, smart replies, live status) and
+inline reply payloads while rejecting oversized headers before allocating memory.
 
 | Offset | Size | Field | Description |
 |---|---:|---|---|
@@ -52,7 +53,7 @@ while rejecting oversized headers before allocating memory.
 
 - **Additional Authenticated Data (AAD):** the 2 bytes `[version, sender]`.
 - Minimum `length` value: `1 + 1 + 12 + 16 = 30` bytes (32 total wire bytes).
-- Maximum `length` value: `4094` bytes (4096 total wire bytes).
+- Maximum `length` value: `65500` bytes (65502 total wire bytes).
 - Wrong sender ID for the receiving endpoint (for example, Mac receiving
   `sender = 1`) is rejected.
 
@@ -67,7 +68,7 @@ fields (verified by `testdata/protocol_vectors.json`):
 
 | Field | Type | Rules |
 |---|---|---|
-| `type` | string | `"state"`, `"ack"`, `"notificationPosted"`, `"notificationRemoved"`, `"notificationReply"`, or `"notificationDismiss"` |
+| `type` | string | `"state"`, `"ack"`, `"notificationPosted"`, `"notificationRemoved"`, `"notificationReply"`, `"notificationAction"`, `"notificationDismiss"`, `"notificationActive"`, or `"deviceInfo"` |
 | `isDndOn` | boolean | (`state`/`ack`) Current DND status (`true` = on, `false` = off) |
 | `stateVersion` | integer (`int64`) | (`state`/`ack`) Logical version; `>= 0` |
 | `messageCounter` | integer (`int64`) | Strictly increasing per sender; `>= 1` |
@@ -76,18 +77,27 @@ Notification mirroring messages (same encryption, AAD, and replay counter):
 
 - Phone → Mac `notificationPosted`:
   `{"type":"notificationPosted","messageCounter":N,"notificationId":"...","appName":"...","title":"...","text":"...","hasReplyAction":true}`
+  with optional rich fields (omitted when absent): `timestamp` (epoch ms),
+  `iconBase64` (PNG), `avatarBase64` (PNG), `pictureBase64` (JPEG), `actions`
+  (up to 3 `{"index":I,"title":"..."}`), `smartReplies` (up to 3 strings), and
+  `live` (`{"kind":"progress"|"timer"|"call","progress":P,"max":M,"indeterminate":B,"chronometerBase":T}`).
 - Phone → Mac `notificationRemoved`:
-  `{"type":"notificationRemoved","messageCounter":N,"notificationId":"..."}`
+  `{"type":"notificationRemoved","messageCounter":N,"notificationId":"...","timestamp":T}` (`timestamp` optional)
+- Phone → Mac `notificationActive`:
+  `{"type":"notificationActive","messageCounter":N,"ids":["..."]}` (up to 200 active notification IDs)
 - Mac → Phone `notificationReply`:
   `{"type":"notificationReply","messageCounter":N,"notificationId":"...","replyText":"...","attemptId":"..."}`
+- Mac → Phone `notificationAction`:
+  `{"type":"notificationAction","messageCounter":N,"notificationId":"...","actionIndex":I,"attemptId":"..."}`
 - Mac → Phone `notificationDismiss`:
   `{"type":"notificationDismiss","messageCounter":N,"notificationId":"..."}`
 - Either direction `deviceInfo` (optional display name exchange):
   `{"type":"deviceInfo","messageCounter":N,"deviceName":"POCO F6"}`
 
-Long notification strings are truncated on Android so the encrypted wire frame
-stays strictly within 4096 bytes. Duplicate `attemptId` values are ignored on
-Android by a bounded 128-entry `ReplyGuard`.
+Long notification strings and media attachments are bounded on Android (dropping
+picture, then avatar, then icon if needed) so the encrypted wire frame stays
+strictly within 65502 bytes. Duplicate `attemptId` values on both replies and
+actions are ignored on Android by bounded 128-entry `ReplyGuard` caches.
 
 ## 5. Replay Protection
 

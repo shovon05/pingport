@@ -90,8 +90,8 @@ public class FrameCodecTest {
                 ProtocolException.class,
                 () -> FrameCodec.decode(oversized, ProtocolKeys.SENDER_MAC, keys.getMacToPhoneKey(), 0));
 
-        // Stream reader must reject oversized prefix before reading body
-        byte[] hugeHeader = new byte[] { 0x15, 0x00 };
+        // Stream reader must reject oversized prefix (> 65500) before reading body
+        byte[] hugeHeader = new byte[] { (byte) 0xFF, (byte) 0xFE };
         assertThrows(
                 ProtocolException.class,
                 () -> FrameCodec.readFrameFromStream(new ByteArrayInputStream(hugeHeader)));

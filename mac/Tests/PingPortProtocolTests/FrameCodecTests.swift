@@ -186,5 +186,71 @@ final class FrameCodecTests: XCTestCase {
             try FrameCodec.decode(frameData: infoFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 3),
             info
         )
+
+        let rich = try ProtocolMessage.notificationPosted(
+            messageCounter: 6,
+            notificationId: "0|com.example.chat|99",
+            appName: "Chat",
+            title: "Bob",
+            text: "Your verification code is 482910",
+            hasReplyAction: true,
+            timestamp: 1_700_000_000_000,
+            iconBase64: "AAAA",
+            avatarBase64: "BBBB",
+            pictureBase64: "CCCC",
+            actions: [NotificationActionInfo(index: 1, title: "Mark read")],
+            smartReplies: ["Thanks!", "On my way"],
+            live: NotificationLiveInfo(kind: "progress", progress: 40, max: 100, indeterminate: false, chronometerBase: nil)
+        )
+        let richFrame = try FrameCodec.encode(message: rich, sender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: richFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 5),
+            rich
+        )
+
+        let action = try ProtocolMessage.notificationAction(
+            messageCounter: 7,
+            notificationId: "0|com.example.chat|99",
+            actionIndex: 1,
+            attemptId: "act-1"
+        )
+        let actionFrame = try FrameCodec.encode(message: action, sender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: actionFrame, expectedSender: ProtocolConstants.senderMac, key: keys.macToPhoneSymmetricKey, lastAcceptedCounter: 4),
+            action
+        )
+
+        let active = try ProtocolMessage.notificationActive(messageCounter: 8, ids: ["a", "b"])
+        let activeFrame = try FrameCodec.encode(message: active, sender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey)
+        XCTAssertEqual(
+            try FrameCodec.decode(frameData: activeFrame, expectedSender: ProtocolConstants.senderPhone, key: keys.phoneToMacSymmetricKey, lastAcceptedCounter: 6),
+            active
+        )
+    }
+
+    func testOneTimeCodeAndMirrorBook() {
+        XCTAssertEqual(OneTimeCode.detect(title: "Bank", body: "Your OTP code is 482910"), "482910")
+        XCTAssertEqual(OneTimeCode.detect(title: "Google", body: "G-123456 is your verification code"), "123456")
+        XCTAssertEqual(OneTimeCode.detect(title: "Login", body: "Use 123-456 to sign in"), "123456")
+        XCTAssertNil(OneTimeCode.detect(title: "Security", body: "Paid $1200 for subscription"))
+        XCTAssertNil(OneTimeCode.detect(title: "Confirm", body: "Meeting at 1030 AM"))
+        XCTAssertNil(OneTimeCode.detect(title: "Order", body: "Order #123456 shipped"))
+
+        let book = NotificationMirrorBook()
+        let base = Date(timeIntervalSince1970: 1_000)
+        book.recordShown("old", at: base)
+        book.recordShown("fresh", at: base.addingTimeInterval(15))
+        book.recordRemoval("gone", at: 500)
+        XCTAssertTrue(book.isStale("gone", postedAt: 400))
+        XCTAssertTrue(book.isStale("gone", postedAt: 500))
+        XCTAssertFalse(book.isStale("gone", postedAt: 501))
+        book.recordDismissedHere("dismissed", at: base.addingTimeInterval(10))
+
+        let outcome = book.applyActiveSnapshot(
+            liveIdentifiers: ["fresh", "dismissed"],
+            now: base.addingTimeInterval(20)
+        )
+        XCTAssertEqual(outcome.remove, ["old"])
+        XCTAssertEqual(outcome.redismiss, ["dismissed"])
     }
 }

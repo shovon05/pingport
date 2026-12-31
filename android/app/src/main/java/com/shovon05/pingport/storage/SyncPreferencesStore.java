@@ -37,6 +37,8 @@ public final class SyncPreferencesStore {
     private static final String KEY_LAST_SYNC = "last_sync";
     private static final String KEY_DEVICE_NAME = "device_name";
     private static final String KEY_PEER_NAME = "peer_name";
+    private static final String KEY_NOTIFICATIONS_ENABLED = "notifications_enabled";
+    private static final String KEY_DND_SYNC_ENABLED = "dnd_sync_enabled";
 
     private final SharedPreferences preferences;
     private static volatile byte[] cachedSecret;
@@ -200,6 +202,22 @@ public final class SyncPreferencesStore {
 
     public synchronized void setPaused(boolean paused) {
         preferences.edit().putBoolean(KEY_IS_PAUSED, paused).commit();
+    }
+
+    public synchronized boolean isNotificationsEnabled() {
+        return preferences.getBoolean(KEY_NOTIFICATIONS_ENABLED, true);
+    }
+
+    public synchronized void setNotificationsEnabled(boolean enabled) {
+        preferences.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).commit();
+    }
+
+    public synchronized boolean isDndSyncEnabled() {
+        return preferences.getBoolean(KEY_DND_SYNC_ENABLED, true);
+    }
+
+    public synchronized void setDndSyncEnabled(boolean enabled) {
+        preferences.edit().putBoolean(KEY_DND_SYNC_ENABLED, enabled).commit();
     }
 
     public synchronized String getLastSyncText() {

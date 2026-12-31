@@ -1,0 +1,34 @@
+# Build artifacts
+mac/.build/
+mac/.swiftpm/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+gate-android/.gradle/
+gate-android/build/
+gate-android/app/build/
+gate-android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Secrets and local pairing data
+*.secret
+*.key
+pairing.*
+dndsync-state.json
+dndsync-config.json
+.env
+.env.*
+
+# OS / IDE metadata
+.DS_Store
+.idea/
+*.iml
+*.swp
+*~
+__pycache__/
+*.class
+out/

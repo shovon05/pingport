@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Run Swift tests
+        working-directory: mac
+        run: swift test
+
+      - name: Build and ad-hoc sign arm64 binary
+        working-directory: mac
+        run: |
+          swift build -c release --arch arm64
+          mkdir -p ../dist
+          cp .build/arm64-apple-macosx/release/dndsync ../dist/dndsync-darwin-arm64
+          codesign --force --sign - ../dist/dndsync-darwin-arm64
+          cd ../dist
+          shasum -a 256 dndsync-darwin-arm64 > dndsync-darwin-arm64.sha256
+
+      - name: Upload Mac release asset
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        with:
+          name: mac-release
+          path: |
+            dist/dndsync-darwin-arm64
+            dist/dndsync-darwin-arm64.sha256
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "Error: ANDROID_KEYSTORE_BASE64 secret is not set." >&2
+            exit 1
+          fi
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon assembleRelease
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk ../dist/macdroid-sync-android.apk
+          cd ../dist
+          sha256sum macdroid-sync-android.apk > macdroid-sync-android.apk.sha256
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload Android release asset
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        with:
+          name: android-release
+          path: |
+            dist/macdroid-sync-android.apk
+            dist/macdroid-sync-android.apk.sha256
+
+  publish-release:
+    needs: [build-mac, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Mac release asset
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mac-release
+          path: release-assets
+
+      - name: Download Android release asset
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-release
+          path: release-assets
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release create "${TAG}" \
+            --repo "${REPO}" \
+            --title "MacDroid Sync ${TAG}" \
+            --generate-notes \
+            release-assets/dndsync-darwin-arm64 \
+            release-assets/dndsync-darwin-arm64.sha256 \
+            release-assets/macdroid-sync-android.apk \
+            release-assets/macdroid-sync-android.apk.sha256

@@ -1,0 +1,33 @@
+{
+  "description": "Shared deterministic protocol vectors for MacDroid Sync v1 (docs/protocol.md)",
+  "pairingSecretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "pairingString": "dndsync1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8:macbook.local:47820",
+  "macToPhoneKeyHex": "79f25f3644d85123ddcf2efc2525956e0c2d6419f2592fa498746d9c2782d6eb",
+  "phoneToMacKeyHex": "72241d28687aae1661fd22366f765880138f345fd0e551695bb4af83687ebbec",
+  "vectors": [
+    {
+      "name": "mac-to-phone-state",
+      "sender": 1,
+      "keyDirection": "macToPhone",
+      "nonceHex": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "type": "state",
+      "isDndOn": true,
+      "stateVersion": 7,
+      "messageCounter": 3,
+      "plaintextJson": "{\"type\":\"state\",\"isDndOn\":true,\"stateVersion\":7,\"messageCounter\":3}",
+      "frameHex": "00610101a0a1a2a3a4a5a6a7a8a9aaabaea878c7f6ff1fc8bd2c50d23ddacb64674a94ae7121eba69684a798a5eb3823b28a8448a718ffbe60718301a7da180c08bdd6c97acc9c7955fd04bc462f9686f7f3571522f98c10b679b74cfae219ff762dac"
+    },
+    {
+      "name": "phone-to-mac-ack",
+      "sender": 2,
+      "keyDirection": "phoneToMac",
+      "nonceHex": "b0b1b2b3b4b5b6b7b8b9babb",
+      "type": "ack",
+      "isDndOn": false,
+      "stateVersion": 8,
+      "messageCounter": 5,
+      "plaintextJson": "{\"type\":\"ack\",\"isDndOn\":false,\"stateVersion\":8,\"messageCounter\":5}",
+      "frameHex": "00600102b0b1b2b3b4b5b6b7b8b9babbd9d942b77d362b34a1b3e918648fe93e68f805aaf8ab663705644c14436c0a13696c6bcfc126efbea87257a2da999d4b1a5dc850e05f8d3515286e86bb80adc30a99279284306e96d70dbbcb2f98fcd70484"
+    }
+  ]
+}

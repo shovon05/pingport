@@ -32,7 +32,10 @@ public class AMSListenerService extends NotificationListenerService {
     private SyncPreferencesStore store;
     private NotificationManager notificationManager;
     private ConnectivityManager connectivityManager;
+    /** Both guarded by serverLock. */
     private TcpSyncServer tcpServer;
+    private boolean shouldListen;
+    private final Object serverLock = new Object();
     private ScheduledExecutorService senderExecutor;
     /** Only touched on senderExecutor. */
     private Future<?> pendingRetry;
@@ -62,7 +65,10 @@ public class AMSListenerService extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         reconcileLocalState();
-        startTcpServer();
+        synchronized (serverLock) {
+            shouldListen = true;
+        }
+        startTcpServer(0);
         registerNetworkCallback();
         sendCurrentStateAsync("listener-connected");
     }
@@ -128,22 +134,34 @@ public class AMSListenerService extends NotificationListenerService {
         }
     }
 
-    private void startTcpServer() {
-        if (tcpServer != null) {
-            return;
-        }
-        tcpServer = new TcpSyncServer(store.getListenPort(), this::handleIncomingFrame);
-        try {
-            tcpServer.start();
-        } catch (IOException exception) {
-            store.saveLastSyncText("listener bind failed");
+    /** Starts listening, retrying a bounded number of times if the port is busy. */
+    private void startTcpServer(int attempt) {
+        synchronized (serverLock) {
+            if (!shouldListen || tcpServer != null) {
+                return;
+            }
+            TcpSyncServer server = new TcpSyncServer(store.getListenPort(), this::handleIncomingFrame);
+            try {
+                server.start();
+                tcpServer = server;
+            } catch (IOException exception) {
+                store.saveLastSyncText("port " + store.getListenPort() + " is busy; cannot receive from Mac");
+                int[] delays = ProtocolKeys.SEND_RETRY_DELAYS_SECONDS;
+                if (attempt < delays.length && !senderExecutor.isShutdown()) {
+                    senderExecutor.schedule(
+                            () -> startTcpServer(attempt + 1), delays[attempt], TimeUnit.SECONDS);
+                }
+            }
         }
     }
 
     private void stopTcpServer() {
-        if (tcpServer != null) {
-            tcpServer.stop();
-            tcpServer = null;
+        synchronized (serverLock) {
+            shouldListen = false;
+            if (tcpServer != null) {
+                tcpServer.stop();
+                tcpServer = null;
+            }
         }
     }
 
@@ -154,6 +172,8 @@ public class AMSListenerService extends NotificationListenerService {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
+                // One extra try, no new retry chain, in case the port was busy for longer.
+                startTcpServer(ProtocolKeys.SEND_RETRY_DELAYS_SECONDS.length);
                 sendCurrentStateAsync("network-available");
             }
         };

@@ -103,6 +103,19 @@ public final class SyncPreferencesStore {
         return loadPairingSecret() != null;
     }
 
+    /** True once the Mac has answered with the current secret (counters reset for a new secret). */
+    public synchronized boolean isPairingConfirmed() {
+        return isPaired() && (getLastAcceptedCounter() > 0 || getLastAcceptedAckCounter() > 0);
+    }
+
+    public void registerChangeListener(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.registerOnSharedPreferenceChangeListener(listener);
+    }
+
+    public void unregisterChangeListener(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
     public synchronized void clearPairing() {
         preferences.edit()
                 .remove(KEY_ENCRYPTED_SECRET)

@@ -5,6 +5,9 @@
     <string name="tile_active">Sync active</string>
     <string name="tile_paused">Sync paused</string>
     <string name="heading_title">AMS (Android, Mac Sync)</string>
+    <string name="pairing_none">not paired</string>
+    <string name="pairing_confirmed">paired</string>
+    <string name="pairing_waiting">waiting for the Mac to confirm. If this does not change, run \"ams pair\" on the Mac and scan the new code.</string>
     <string name="button_grant_listener">Grant notification access</string>
     <string name="button_grant_dnd">Grant DND policy access</string>
     <string name="button_scan_qr">Scan pairing QR code</string>

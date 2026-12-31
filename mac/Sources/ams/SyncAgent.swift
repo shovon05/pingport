@@ -41,6 +41,7 @@ final class SyncAgent: @unchecked Sendable {
 
         let monitor = SystemEventMonitor { [weak self] reason in
             AgentPaths.appendLog("recovery event: \(reason)")
+            self?.retryFailedApply()
             self?.sendCurrentStateToPeer(reason: reason)
         }
         monitor.start()
@@ -67,6 +68,7 @@ final class SyncAgent: @unchecked Sendable {
 
         AgentPaths.appendLog("agent started on port \(initialState.listenPort)")
         consumePendingReport()
+        retryFailedApply()
         sendCurrentStateToPeer(reason: "agent-start")
         app.run()
     }
@@ -98,6 +100,8 @@ final class SyncAgent: @unchecked Sendable {
             }
             do {
                 let changed = try stateStore.update { state -> PersistedAgentState? in
+                    // A report shows the Mac's real DND value, so nothing is outstanding.
+                    state.failedApplyIsDndOn = nil
                     guard let next = StateMerger.localChange(
                         current: state.syncState,
                         observedIsDndOn: reportedIsDndOn
@@ -164,6 +168,7 @@ final class SyncAgent: @unchecked Sendable {
             try? stateStore.update { $0.isPaused = false }
             AgentPaths.appendLog("sync resumed")
             refreshMenuBar()
+            retryFailedApply()
             sendCurrentStateToPeer(reason: "resume")
             return "ok"
 
@@ -295,7 +300,7 @@ final class SyncAgent: @unchecked Sendable {
         }
 
         if let shouldApplyDnd {
-            shortcutRunner.applyDnd(isDndOn: shouldApplyDnd)
+            applyMacDnd(isDndOn: shouldApplyDnd)
         }
         refreshMenuBar()
 
@@ -312,6 +317,31 @@ final class SyncAgent: @unchecked Sendable {
             sender: ProtocolConstants.senderMac,
             key: keys.macToPhoneSymmetricKey
         )
+    }
+
+    /// Runs the shortcut and remembers a failure so status can show it and it can be retried.
+    private func applyMacDnd(isDndOn: Bool) {
+        shortcutRunner.applyDnd(isDndOn: isDndOn) { [weak self] succeeded in
+            guard let self else { return }
+            try? self.stateStore.update { state in
+                // Ignore the outcome if DND has changed again in the meantime.
+                guard state.isDndOn == isDndOn else { return }
+                state.failedApplyIsDndOn = succeeded ? nil : isDndOn
+            }
+            self.refreshMenuBar()
+        }
+    }
+
+    /// Called on start, resume, wake, and network changes; never on a timer.
+    private func retryFailedApply() {
+        let state = stateStore.snapshot()
+        guard !state.isPaused, let target = state.failedApplyIsDndOn, target == state.isDndOn else { return }
+        applyMacDnd(isDndOn: target)
+    }
+
+    private func failedShortcutWarning(_ state: PersistedAgentState) -> String? {
+        guard let target = state.failedApplyIsDndOn, target == state.isDndOn else { return nil }
+        return "Shortcut \"AMS \(target ? "On" : "Off")\" failed; Mac DND may be wrong"
     }
 
     private func sendCurrentStateToPeer(reason: String) {
@@ -405,7 +435,7 @@ final class SyncAgent: @unchecked Sendable {
             return nil
         }
         if let applyTarget {
-            shortcutRunner.applyDnd(isDndOn: applyTarget)
+            applyMacDnd(isDndOn: applyTarget)
         }
         if attempt > 0 {
             AgentPaths.appendLog("send succeeded on retry \(attempt) (\(reason))")
@@ -428,13 +458,15 @@ final class SyncAgent: @unchecked Sendable {
         let paired = KeychainSecretStore.loadSecret() != nil
         if !paired { return "Not paired" }
         if state.isPaused { return "Paused" }
+        if let warning = failedShortcutWarning(state) { return warning }
         return state.isDndOn ? "Paired · Last known DND: On" : "Paired · Last known DND: Off"
     }
 
     private func detailedStatus() -> String {
         let state = stateStore.snapshot()
         let isPaired = KeychainSecretStore.loadSecret() != nil
-        return [
+        let warning = failedShortcutWarning(state).map { ["Warning: \($0). Check that it exists in Shortcuts."] } ?? []
+        return ([
             "Paired: \(isPaired ? "yes" : "no")",
             "Paused: \(state.isPaused ? "yes" : "no")",
             "Menu bar icon: \(state.isMenuBarEnabled ? "on" : "off")",
@@ -442,7 +474,7 @@ final class SyncAgent: @unchecked Sendable {
             "Last known DND: \(state.isDndOn ? "on" : "off") (v\(state.stateVersion))",
             "Note: macOS has no public API to read current Focus state; value above is last known on disk.",
             "Last sync: \(state.lastSyncIso ?? "never") (\(state.lastSyncResult ?? "none"))"
-        ].joined(separator: "\n")
+        ] + warning).joined(separator: "\n")
     }
 
     private func refreshMenuBar() {

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -32,6 +33,9 @@ public class SettingsActivity extends Activity {
     private Button pauseToggleButton;
     private EditText pairingCodeInput;
     private Switch showInDrawerSwitch;
+    /** Field, not a lambda argument: SharedPreferences only keeps a weak reference. */
+    private final SharedPreferences.OnSharedPreferenceChangeListener storeListener =
+            (preferences, key) -> refreshUi();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,7 +85,14 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        store.registerChangeListener(storeListener);
         refreshUi();
+    }
+
+    @Override
+    protected void onPause() {
+        store.unregisterChangeListener(storeListener);
+        super.onPause();
     }
 
     private void startQrScan() {
@@ -141,13 +152,15 @@ public class SettingsActivity extends Activity {
     }
 
     private void refreshUi() {
-        boolean isPaired = store.isPaired();
+        int pairingText = !store.isPaired()
+                ? R.string.pairing_none
+                : store.isPairingConfirmed() ? R.string.pairing_confirmed : R.string.pairing_waiting;
         boolean isPaused = store.isPaused();
         boolean hasPolicyAccess = notificationManager != null
                 && notificationManager.isNotificationPolicyAccessGranted();
 
         statusTextView.setText(
-                "Pairing: " + (isPaired ? "paired" : "not paired")
+                "Pairing: " + getString(pairingText)
                         + "\nSync: " + (isPaused ? "paused" : "active")
                         + "\nDND policy access: " + (hasPolicyAccess ? "granted" : "missing")
                         + "\nLast sync: " + store.getLastSyncText());

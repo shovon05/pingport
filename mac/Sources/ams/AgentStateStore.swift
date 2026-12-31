@@ -14,6 +14,8 @@ struct PersistedAgentState: Codable, Sendable {
     var listenPort: UInt16
     var peerHost: String?
     var peerPort: UInt16
+    /// DND value the Mac should have but whose shortcut failed; nil when nothing is outstanding.
+    var failedApplyIsDndOn: Bool?
     var lastSyncIso: String?
     var lastSyncResult: String?
 
